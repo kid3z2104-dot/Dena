@@ -1,0 +1,6 @@
+{
+  "name": "3D Decal Panel Studio 4m x 2.5m",
+  "description": "Công cụ thiết kế & mockup 3D decal in khổ lớn ghép liền mạch cho phòng 20.6m x 2.5m, xuất file in kỹ thuật và mô phỏng ánh sáng LED.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
