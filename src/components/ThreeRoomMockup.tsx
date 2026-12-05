@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { CameraPreset, CustomWallTexture, DecalStyle, LightingSettings, WallDimensions } from '../types';
 import { calculateWallPanels, generateProceduralDecalCanvas } from '../utils/textureGenerator';
@@ -17,22 +17,21 @@ interface Props {
   onChangeTextureMappingMode?: (mode: 'full_wall' | 'per_panel') => void;
 }
 
-function disposeObjectTree(root: THREE.Object3D | null) {
+function disposeObjectTree(root: THREE.Object3D | null, sharedTextures?: Set<THREE.Texture>) {
   if (!root) return;
   root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (mesh.geometry) {
-      mesh.geometry.dispose();
+    const disposable = obj as THREE.Mesh | THREE.Line;
+    if ('geometry' in disposable && disposable.geometry) {
+      disposable.geometry.dispose();
     }
-    const mat = mesh.material;
-    if (mat) {
-      const materials = Array.isArray(mat) ? mat : [mat];
+    if ('material' in disposable && disposable.material) {
+      const materials = Array.isArray(disposable.material) ? disposable.material : [disposable.material];
       materials.forEach((m) => {
         const std = m as THREE.MeshStandardMaterial;
-        if (std.map) std.map.dispose();
-        if (std.bumpMap) std.bumpMap.dispose();
-        if (std.emissiveMap) std.emissiveMap.dispose();
-        if (std.roughnessMap) std.roughnessMap.dispose();
+        if (std.map && !sharedTextures?.has(std.map)) std.map.dispose();
+        if (std.bumpMap && !sharedTextures?.has(std.bumpMap)) std.bumpMap.dispose();
+        if (std.emissiveMap && !sharedTextures?.has(std.emissiveMap)) std.emissiveMap.dispose();
+        if (std.roughnessMap && !sharedTextures?.has(std.roughnessMap)) std.roughnessMap.dispose();
         m.dispose();
       });
     }
@@ -55,16 +54,31 @@ export const ThreeRoomMockup: React.FC<Props> = ({
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+
   const panelsGroupRef = useRef<THREE.Group | null>(null);
+  const panelMaterialsRef = useRef<THREE.MeshStandardMaterial[]>([]);
+  const panelMeshesRef = useRef<THREE.Mesh[]>([]);
+  const selectionOutlineGroupRef = useRef<THREE.Group | null>(null);
   const ledLightsGroupRef = useRef<THREE.Group | null>(null);
   const seamLinesGroupRef = useRef<THREE.Group | null>(null);
+
   const ambientLightRef = useRef<THREE.AmbientLight | null>(null);
   const spotLightsRef = useRef<THREE.SpotLight[]>([]);
   const floorMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
 
+  // Cache loaded external textures so toggling controls never re-fetches over the network
+  const imageTexCacheRef = useRef<Map<string, THREE.Texture>>(new Map());
+  const sharedTexturesRef = useRef<Set<THREE.Texture>>(new Set());
+  const hasBakedImageRef = useRef<boolean>(false);
+
+  // On-demand render scheduler (eliminates continuous 60fps idle CPU/GPU burn)
+  const renderFrameIdRef = useRef<number>(0);
+  const rotateFrameIdRef = useRef<number>(0);
+  const isRotatingRef = useRef<boolean>(false);
+
   const [activePreset, setActivePreset] = useState<CameraPreset>('overview');
   const [isRotating, setIsRotating] = useState(false);
-  const isRotatingRef = useRef(false);
+
   const isDragging = useRef(false);
   const dragDistanceRef = useRef(0);
   const previousMousePosition = useRef({ x: 0, y: 0 });
@@ -72,11 +86,48 @@ export const ThreeRoomMockup: React.FC<Props> = ({
 
   const panels = useMemo(() => calculateWallPanels(wallDims), [wallDims]);
 
+  const requestRender = useCallback(() => {
+    if (renderFrameIdRef.current) return;
+    renderFrameIdRef.current = requestAnimationFrame(() => {
+      renderFrameIdRef.current = 0;
+      if (rendererRef.current && sceneRef.current && cameraRef.current) {
+        rendererRef.current.render(sceneRef.current, cameraRef.current);
+      }
+    });
+  }, []);
+
+  // Manage optional 360° auto-orbit loop (paused when off or tab hidden)
   useEffect(() => {
     isRotatingRef.current = isRotating;
-  }, [isRotating]);
+    if (!isRotating) {
+      if (rotateFrameIdRef.current) {
+        cancelAnimationFrame(rotateFrameIdRef.current);
+        rotateFrameIdRef.current = 0;
+      }
+      return;
+    }
 
-  // Initialize Three.js Scene when room physical envelope changes
+    const step = () => {
+      if (!isRotatingRef.current) return;
+      if (!document.hidden && cameraRef.current && rendererRef.current && sceneRef.current) {
+        const time = performance.now() * 0.00045;
+        cameraRef.current.position.x = Math.sin(time) * Math.min(4.5, wallDims.length * 0.22);
+        cameraRef.current.lookAt(0, wallDims.height / 2, 0);
+        rendererRef.current.render(sceneRef.current, cameraRef.current);
+      }
+      rotateFrameIdRef.current = requestAnimationFrame(step);
+    };
+    rotateFrameIdRef.current = requestAnimationFrame(step);
+
+    return () => {
+      if (rotateFrameIdRef.current) {
+        cancelAnimationFrame(rotateFrameIdRef.current);
+        rotateFrameIdRef.current = 0;
+      }
+    };
+  }, [isRotating, wallDims.length, wallDims.height]);
+
+  // 1. Initialize Three.js Scene when room physical envelope changes
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -96,17 +147,21 @@ export const ThreeRoomMockup: React.FC<Props> = ({
     camera.lookAt(cameraTarget.current);
     cameraRef.current = camera;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: false,
+      powerPreference: 'high-performance',
+    });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
 
-    // 4. Lighting Environment
+    // Ambient + 6 gallery spotlights (only 2 key lights cast shadow maps -> 3x lower GPU cost)
     const ambientLight = new THREE.AmbientLight('#ffffff', lighting.ambientIntensity);
     scene.add(ambientLight);
     ambientLightRef.current = ambientLight;
@@ -127,14 +182,17 @@ export const ThreeRoomMockup: React.FC<Props> = ({
       );
       spot.position.set(startX + i * stepX, wallDims.height + 1.2, 1.5);
       spot.target.position.set(startX + i * stepX, wallDims.height / 2, 0);
-      spot.castShadow = true;
+      if (i === 1 || i === 4) {
+        spot.castShadow = true;
+        spot.shadow.mapSize.set(512, 512);
+      }
       scene.add(spot);
       scene.add(spot.target);
       spots.push(spot);
     }
     spotLightsRef.current = spots;
 
-    // 5. Floor
+    // Floor
     const floorGeo = new THREE.PlaneGeometry(wallDims.length + 8, wallDims.roomWidth + 4);
     const floorMat = new THREE.MeshStandardMaterial({
       color: 0x111215,
@@ -148,7 +206,7 @@ export const ThreeRoomMockup: React.FC<Props> = ({
     floorMesh.receiveShadow = true;
     scene.add(floorMesh);
 
-    // 6. Ceiling & Side Walls
+    // Ceiling & Side Walls
     const ceilingGeo = new THREE.PlaneGeometry(wallDims.length + 8, wallDims.roomWidth + 4);
     const ceilingMat = new THREE.MeshStandardMaterial({ color: 0x18191e, roughness: 0.9 });
     const ceilingMesh = new THREE.Mesh(ceilingGeo, ceilingMat);
@@ -168,38 +226,47 @@ export const ThreeRoomMockup: React.FC<Props> = ({
     rightWall.position.set(wallDims.length / 2, wallDims.height / 2, wallDims.roomWidth / 2);
     scene.add(rightWall);
 
-    // Render loop (reads ref so toggle always reacts without re-creating scene)
-    let animationFrameId = 0;
-    const animate = () => {
-      animationFrameId = requestAnimationFrame(animate);
-      if (isRotatingRef.current && cameraRef.current) {
-        const time = Date.now() * 0.00045;
-        cameraRef.current.position.x = Math.sin(time) * Math.min(4.5, wallDims.length * 0.22);
-        cameraRef.current.lookAt(0, wallDims.height / 2, 0);
-      }
-      renderer.render(scene, camera);
-    };
-    animate();
+    requestRender();
 
-    const handleResize = () => {
-      if (!mountRef.current || !rendererRef.current || !cameraRef.current) return;
-      const w = Math.max(1, mountRef.current.clientWidth);
-      const h = Math.max(1, mountRef.current.clientHeight);
+    // Observe container resize smoothly without layout thrashing
+    const resizeObserver = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry || !rendererRef.current || !cameraRef.current) return;
+      const w = Math.max(1, Math.round(entry.contentRect.width));
+      const h = Math.max(1, Math.round(entry.contentRect.height));
       cameraRef.current.aspect = w / h;
       cameraRef.current.updateProjectionMatrix();
       rendererRef.current.setSize(w, h);
-    };
-    window.addEventListener('resize', handleResize);
+      requestRender();
+    });
+    resizeObserver.observe(container);
 
     return () => {
-      window.removeEventListener('resize', handleResize);
-      cancelAnimationFrame(animationFrameId);
-      disposeObjectTree(panelsGroupRef.current);
+      resizeObserver.disconnect();
+      if (renderFrameIdRef.current) {
+        cancelAnimationFrame(renderFrameIdRef.current);
+        renderFrameIdRef.current = 0;
+      }
+      if (rotateFrameIdRef.current) {
+        cancelAnimationFrame(rotateFrameIdRef.current);
+        rotateFrameIdRef.current = 0;
+      }
+      disposeObjectTree(panelsGroupRef.current, sharedTexturesRef.current);
+      disposeObjectTree(selectionOutlineGroupRef.current);
       disposeObjectTree(ledLightsGroupRef.current);
       disposeObjectTree(seamLinesGroupRef.current);
+      sharedTexturesRef.current.forEach((t) => t.dispose());
+      sharedTexturesRef.current.clear();
+      imageTexCacheRef.current.forEach((t) => t.dispose());
+      imageTexCacheRef.current.clear();
+
       panelsGroupRef.current = null;
+      panelMaterialsRef.current = [];
+      panelMeshesRef.current = [];
+      selectionOutlineGroupRef.current = null;
       ledLightsGroupRef.current = null;
       seamLinesGroupRef.current = null;
+
       floorGeo.dispose();
       floorMat.dispose();
       ceilingGeo.dispose();
@@ -217,9 +284,9 @@ export const ThreeRoomMockup: React.FC<Props> = ({
       sceneRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wallDims.length, wallDims.height, wallDims.roomWidth]);
+  }, [wallDims.length, wallDims.height, wallDims.roomWidth, requestRender]);
 
-  // Reactively update ambient, spotlight, and floor reflection without tearing down WebGL context
+  // 2. Reactively update ambient, spotlight, and floor reflection without rebuilding scene
   useEffect(() => {
     if (ambientLightRef.current) {
       ambientLightRef.current.intensity = lighting.ambientIntensity;
@@ -233,42 +300,46 @@ export const ThreeRoomMockup: React.FC<Props> = ({
       floorMatRef.current.metalness = lighting.floorReflection ? 0.6 : 0.08;
       floorMatRef.current.needsUpdate = true;
     }
-  }, [lighting.ambientIntensity, lighting.spotlightIntensity, lighting.spotlightColor, lighting.floorReflection]);
+    requestRender();
+  }, [
+    lighting.ambientIntensity,
+    lighting.spotlightIntensity,
+    lighting.spotlightColor,
+    lighting.floorReflection,
+    requestRender,
+  ]);
 
-  // Re-build 3D Decal Wall Panels whenever style, customTexture, or panel layout changes
+  // 3. Build 3D Wall Panel Meshes ONLY when style, customTexture, or wall panel geometry changes
   useEffect(() => {
-    if (!sceneRef.current) return;
+    const activeScene = sceneRef.current;
+    if (!activeScene) return;
 
     let isCancelled = false;
-    const activeScene = sceneRef.current;
-    let sourceTextureToDispose: THREE.Texture | null = null;
 
     const buildPanels = (loadedImgTex: THREE.Texture | null, isDriveFullWall: boolean) => {
-      if (isCancelled) {
-        if (loadedImgTex) loadedImgTex.dispose();
-        return;
-      }
+      if (isCancelled || sceneRef.current !== activeScene) return;
 
       if (panelsGroupRef.current) {
         activeScene.remove(panelsGroupRef.current);
-        disposeObjectTree(panelsGroupRef.current);
-      }
-      if (ledLightsGroupRef.current) {
-        activeScene.remove(ledLightsGroupRef.current);
-        disposeObjectTree(ledLightsGroupRef.current);
-      }
-      if (seamLinesGroupRef.current) {
-        activeScene.remove(seamLinesGroupRef.current);
-        disposeObjectTree(seamLinesGroupRef.current);
+        disposeObjectTree(panelsGroupRef.current, sharedTexturesRef.current);
       }
 
+      // Clear previous non-cached procedural shared textures
+      sharedTexturesRef.current.forEach((tex) => {
+        if (!Array.from(imageTexCacheRef.current.values()).includes(tex)) {
+          tex.dispose();
+        }
+      });
+      sharedTexturesRef.current.clear();
+
       const panelsGroup = new THREE.Group();
-      const ledLightsGroup = new THREE.Group();
-      const seamLinesGroup = new THREE.Group();
+      const nextMaterials: THREE.MeshStandardMaterial[] = [];
+      const nextMeshes: THREE.Mesh[] = [];
 
       let diffuseTex: THREE.Texture;
       let bumpTex: THREE.Texture | null = null;
       let emissiveTex: THREE.Texture | null = null;
+      hasBakedImageRef.current = Boolean(loadedImgTex);
 
       if (loadedImgTex) {
         diffuseTex = loadedImgTex;
@@ -276,10 +347,11 @@ export const ThreeRoomMockup: React.FC<Props> = ({
         diffuseTex.wrapS = THREE.ClampToEdgeWrapping;
         diffuseTex.wrapT = THREE.ClampToEdgeWrapping;
         diffuseTex.anisotropy = Math.min(8, rendererRef.current?.capabilities.getMaxAnisotropy() || 4);
+        sharedTexturesRef.current.add(diffuseTex);
       } else {
-        const diffuseCanvas = generateProceduralDecalCanvas(style, 2048, 1280, 'diffuse');
-        const bumpCanvas = generateProceduralDecalCanvas(style, 2048, 1280, 'bump');
-        const emissiveCanvas = generateProceduralDecalCanvas(style, 2048, 1280, 'emissive');
+        const diffuseCanvas = generateProceduralDecalCanvas(style, 1024, 640, 'diffuse');
+        const bumpCanvas = generateProceduralDecalCanvas(style, 1024, 640, 'bump');
+        const emissiveCanvas = generateProceduralDecalCanvas(style, 1024, 640, 'emissive');
 
         diffuseTex = new THREE.CanvasTexture(diffuseCanvas);
         diffuseTex.colorSpace = THREE.SRGBColorSpace;
@@ -290,6 +362,10 @@ export const ThreeRoomMockup: React.FC<Props> = ({
         diffuseTex.wrapT = THREE.ClampToEdgeWrapping;
         bumpTex.wrapS = THREE.RepeatWrapping;
         emissiveTex.wrapS = THREE.RepeatWrapping;
+
+        sharedTexturesRef.current.add(diffuseTex);
+        sharedTexturesRef.current.add(bumpTex);
+        sharedTexturesRef.current.add(emissiveTex);
       }
 
       const startX = -wallDims.length / 2;
@@ -300,165 +376,227 @@ export const ThreeRoomMockup: React.FC<Props> = ({
         const pHeight = wallDims.height;
         const posX = startX + panel.startX + pWidth / 2;
 
-        const pTex = diffuseTex.clone();
-        if (loadedImgTex && isDriveFullWall) {
-          pTex.repeat.set(pWidth / wallDims.length, 1);
-          pTex.offset.set(panel.startX / wallDims.length, 0);
-        } else {
-          pTex.repeat.set(pWidth / wallDims.panelWidth, 1);
-          pTex.offset.set(0, 0);
+        // Share GPU texture directly for full-size repeated modules; clone only when UV crop differs
+        const needsCustomUv = (loadedImgTex && isDriveFullWall) || Math.abs(pWidth - wallDims.panelWidth) > 0.01;
+        let pTex = diffuseTex;
+        if (needsCustomUv) {
+          pTex = diffuseTex.clone();
+          if (loadedImgTex && isDriveFullWall) {
+            pTex.repeat.set(pWidth / wallDims.length, 1);
+            pTex.offset.set(panel.startX / wallDims.length, 0);
+          } else {
+            pTex.repeat.set(pWidth / wallDims.panelWidth, 1);
+            pTex.offset.set(0, 0);
+          }
+          pTex.needsUpdate = true;
         }
-        pTex.needsUpdate = true;
 
-        let pBump: THREE.Texture | null = null;
-        if (bumpTex) {
+        let pBump: THREE.Texture | null = bumpTex;
+        if (bumpTex && needsCustomUv) {
           pBump = bumpTex.clone();
           pBump.repeat.set(pWidth / wallDims.panelWidth, 1);
           pBump.needsUpdate = true;
         }
 
-        let pEmissive: THREE.Texture | null = null;
-        if (emissiveTex) {
+        let pEmissive: THREE.Texture | null = emissiveTex;
+        if (emissiveTex && needsCustomUv) {
           pEmissive = emissiveTex.clone();
           pEmissive.repeat.set(pWidth / wallDims.panelWidth, 1);
           pEmissive.needsUpdate = true;
         }
 
-        const isSelected = selectedPanelIndex === i;
-
-        const panelMat = new THREE.MeshStandardMaterial({
+        const matParams: THREE.MeshStandardMaterialParameters = {
           map: pTex,
-          bumpMap: pBump || undefined,
-          bumpScale: pBump ? style.textureBumpScale * 0.02 : 0,
-          emissiveMap: pEmissive || undefined,
-          emissive: new THREE.Color(pEmissive && lighting.ledEnabled ? activeLedColor : '#000000'),
-          emissiveIntensity: pEmissive && lighting.ledEnabled ? lighting.ledIntensity * 0.8 : 0,
           roughness: loadedImgTex ? 0.58 : 0.45,
           metalness: loadedImgTex ? 0.08 : 0.3,
-        });
+        };
+        if (pBump) {
+          matParams.bumpMap = pBump;
+          matParams.bumpScale = style.textureBumpScale * 0.02;
+        }
+        if (pEmissive) {
+          matParams.emissiveMap = pEmissive;
+          matParams.emissive = new THREE.Color(lighting.ledEnabled ? activeLedColor : '#000000');
+          matParams.emissiveIntensity = lighting.ledEnabled ? lighting.ledIntensity * 0.8 : 0;
+        }
 
+        const panelMat = new THREE.MeshStandardMaterial(matParams);
         const panelGeo = new THREE.BoxGeometry(Math.max(0.05, pWidth - 0.004), pHeight, 0.02);
         const panelMesh = new THREE.Mesh(panelGeo, panelMat);
         panelMesh.position.set(posX, pHeight / 2, 0);
         panelMesh.castShadow = true;
         panelMesh.receiveShadow = true;
-        panelMesh.userData = { panelIndex: i, isSelected };
-
-        if (isSelected) {
-          const outlineGeo = new THREE.BoxGeometry(pWidth + 0.04, pHeight + 0.04, 0.025);
-          const outlineMat = new THREE.MeshBasicMaterial({ color: 0xffd700, wireframe: true });
-          const outlineMesh = new THREE.Mesh(outlineGeo, outlineMat);
-          outlineMesh.position.copy(panelMesh.position);
-          panelsGroup.add(outlineMesh);
-        }
+        panelMesh.userData = { panelIndex: i };
 
         panelsGroup.add(panelMesh);
-
-        // Vertical LED joint lighting (soft ambient cove wash for baked textures, glowing strip for procedural styles)
-        if (lighting.ledEnabled && i > 0) {
-          const ledX = startX + panel.startX;
-          const ledLight = new THREE.PointLight(
-            activeLedColor,
-            lighting.ledIntensity * (loadedImgTex ? 0.8 : 1.5),
-            3.5
-          );
-          ledLight.position.set(ledX, wallDims.height / 2, 0.18);
-          ledLightsGroup.add(ledLight);
-
-          if (!loadedImgTex) {
-            const stripGeo = new THREE.BoxGeometry(0.02, wallDims.height, 0.025);
-            const stripMat = new THREE.MeshBasicMaterial({ color: activeLedColor });
-            const stripMesh = new THREE.Mesh(stripGeo, stripMat);
-            stripMesh.position.set(ledX, wallDims.height / 2, 0.015);
-            ledLightsGroup.add(stripMesh);
-          }
-        }
-
-        // Seam Joint Lines
-        if (showSeamLines && i > 0) {
-          const seamX = startX + panel.startX;
-          const seamGeo = new THREE.BufferGeometry().setFromPoints([
-            new THREE.Vector3(seamX, 0, 0.025),
-            new THREE.Vector3(seamX, wallDims.height, 0.025),
-          ]);
-          const seamMat = new THREE.LineDashedMaterial({
-            color: 0xffcc00,
-            dashSize: 0.1,
-            gapSize: 0.05,
-            linewidth: 2,
-          });
-          const seamLine = new THREE.Line(seamGeo, seamMat);
-          seamLine.computeLineDistances();
-          seamLinesGroup.add(seamLine);
-        }
+        nextMaterials.push(panelMat);
+        nextMeshes.push(panelMesh);
       });
 
-      // Dispose template textures now that cloned textures exist on panel materials
-      diffuseTex.dispose();
-      if (bumpTex) bumpTex.dispose();
-      if (emissiveTex) emissiveTex.dispose();
-
-      if (showDimensions) {
-        const dimGeo = new THREE.BufferGeometry().setFromPoints([
-          new THREE.Vector3(startX, wallDims.height + 0.2, 0.03),
-          new THREE.Vector3(-startX, wallDims.height + 0.2, 0.03),
-        ]);
-        const dimMat = new THREE.LineBasicMaterial({ color: 0x00e5ff });
-        const dimLine = new THREE.Line(dimGeo, dimMat);
-        seamLinesGroup.add(dimLine);
-      }
-
       activeScene.add(panelsGroup);
-      activeScene.add(ledLightsGroup);
-      activeScene.add(seamLinesGroup);
-
       panelsGroupRef.current = panelsGroup;
-      ledLightsGroupRef.current = ledLightsGroup;
-      seamLinesGroupRef.current = seamLinesGroup;
+      panelMaterialsRef.current = nextMaterials;
+      panelMeshesRef.current = nextMeshes;
+      requestRender();
     };
 
     const imageUrl = customTexture?.url || style.textureUrl;
     const isDriveFullWall = Boolean(customTexture && customTexture.mappingMode === 'full_wall');
 
     if (imageUrl) {
-      const loader = new THREE.TextureLoader();
-      loader.load(
-        imageUrl,
-        (tex) => {
-          sourceTextureToDispose = tex;
-          buildPanels(tex, isDriveFullWall);
-          sourceTextureToDispose = null;
-        },
-        undefined,
-        () => buildPanels(null, false)
-      );
+      const cached = imageTexCacheRef.current.get(imageUrl);
+      if (cached) {
+        buildPanels(cached, isDriveFullWall);
+      } else {
+        const loader = new THREE.TextureLoader();
+        loader.load(
+          imageUrl,
+          (tex) => {
+            if (isCancelled) {
+              tex.dispose();
+              return;
+            }
+            imageTexCacheRef.current.set(imageUrl, tex);
+            buildPanels(tex, isDriveFullWall);
+          },
+          undefined,
+          () => buildPanels(null, false)
+        );
+      }
     } else {
       buildPanels(null, false);
     }
 
     return () => {
       isCancelled = true;
-      if (sourceTextureToDispose) {
-        sourceTextureToDispose.dispose();
-      }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [style, customTexture, wallDims, panels, requestRender]);
+
+  // 4. Lightweight LED Joint Lights & Emissive Sync (ZERO mesh/texture rebuild!)
+  useEffect(() => {
+    const activeScene = sceneRef.current;
+    if (!activeScene) return;
+
+    if (ledLightsGroupRef.current) {
+      activeScene.remove(ledLightsGroupRef.current);
+      disposeObjectTree(ledLightsGroupRef.current);
+    }
+
+    const activeLedColor = lighting.ledColor || style.ledColor;
+    panelMaterialsRef.current.forEach((mat) => {
+      if (mat.emissiveMap) {
+        mat.emissive.set(lighting.ledEnabled ? activeLedColor : '#000000');
+        mat.emissiveIntensity = lighting.ledEnabled ? lighting.ledIntensity * 0.8 : 0;
+      }
+    });
+
+    const ledLightsGroup = new THREE.Group();
+    if (lighting.ledEnabled) {
+      const startX = -wallDims.length / 2;
+      panels.forEach((panel, i) => {
+        if (i === 0) return;
+        const ledX = startX + panel.startX;
+        const ledLight = new THREE.PointLight(
+          activeLedColor,
+          lighting.ledIntensity * (hasBakedImageRef.current ? 0.8 : 1.5),
+          3.5
+        );
+        ledLight.position.set(ledX, wallDims.height / 2, 0.18);
+        ledLightsGroup.add(ledLight);
+
+        if (!hasBakedImageRef.current) {
+          const stripGeo = new THREE.BoxGeometry(0.02, wallDims.height, 0.025);
+          const stripMat = new THREE.MeshBasicMaterial({ color: activeLedColor });
+          const stripMesh = new THREE.Mesh(stripGeo, stripMat);
+          stripMesh.position.set(ledX, wallDims.height / 2, 0.015);
+          ledLightsGroup.add(stripMesh);
+        }
+      });
+    }
+
+    activeScene.add(ledLightsGroup);
+    ledLightsGroupRef.current = ledLightsGroup;
+    requestRender();
   }, [
-    style,
-    customTexture,
-    wallDims,
-    panels,
     lighting.ledEnabled,
     lighting.ledColor,
     lighting.ledIntensity,
-    selectedPanelIndex,
-    showSeamLines,
-    showDimensions,
+    style.ledColor,
+    wallDims.length,
+    wallDims.height,
+    panels,
+    requestRender,
   ]);
 
-  // Handle Mouse Click on 3D Panels (ignore orbit drags)
+  // 5. Lightweight Seam Lines, Dimensions & Selection Outline Sync (ZERO texture reload!)
+  useEffect(() => {
+    const activeScene = sceneRef.current;
+    if (!activeScene) return;
+
+    if (seamLinesGroupRef.current) {
+      activeScene.remove(seamLinesGroupRef.current);
+      disposeObjectTree(seamLinesGroupRef.current);
+    }
+    if (selectionOutlineGroupRef.current) {
+      activeScene.remove(selectionOutlineGroupRef.current);
+      disposeObjectTree(selectionOutlineGroupRef.current);
+    }
+
+    const startX = -wallDims.length / 2;
+    const seamLinesGroup = new THREE.Group();
+
+    if (showSeamLines) {
+      panels.forEach((panel, i) => {
+        if (i === 0) return;
+        const seamX = startX + panel.startX;
+        const seamGeo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(seamX, 0, 0.025),
+          new THREE.Vector3(seamX, wallDims.height, 0.025),
+        ]);
+        const seamMat = new THREE.LineDashedMaterial({
+          color: 0xffcc00,
+          dashSize: 0.1,
+          gapSize: 0.05,
+        });
+        const seamLine = new THREE.Line(seamGeo, seamMat);
+        seamLine.computeLineDistances();
+        seamLinesGroup.add(seamLine);
+      });
+    }
+
+    if (showDimensions) {
+      const dimGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(startX, wallDims.height + 0.2, 0.03),
+        new THREE.Vector3(-startX, wallDims.height + 0.2, 0.03),
+      ]);
+      const dimMat = new THREE.LineBasicMaterial({ color: 0x00e5ff });
+      const dimLine = new THREE.Line(dimGeo, dimMat);
+      seamLinesGroup.add(dimLine);
+    }
+
+    const outlineGroup = new THREE.Group();
+    if (selectedPanelIndex !== null && panels[selectedPanelIndex]) {
+      const panel = panels[selectedPanelIndex];
+      const posX = startX + panel.startX + panel.width / 2;
+      const outlineGeo = new THREE.BoxGeometry(panel.width + 0.04, wallDims.height + 0.04, 0.025);
+      const outlineMat = new THREE.MeshBasicMaterial({ color: 0xffd700, wireframe: true });
+      const outlineMesh = new THREE.Mesh(outlineGeo, outlineMat);
+      outlineMesh.position.set(posX, wallDims.height / 2, 0);
+      outlineGroup.add(outlineMesh);
+    }
+
+    activeScene.add(seamLinesGroup);
+    activeScene.add(outlineGroup);
+    seamLinesGroupRef.current = seamLinesGroup;
+    selectionOutlineGroupRef.current = outlineGroup;
+    requestRender();
+  }, [selectedPanelIndex, showSeamLines, showDimensions, wallDims.length, wallDims.height, panels, requestRender]);
+
+  // Handle Pointer Click on 3D Panels (ignore orbit drags)
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (dragDistanceRef.current > 5) return;
-    if (!mountRef.current || !cameraRef.current || !panelsGroupRef.current) return;
+    if (!mountRef.current || !cameraRef.current || panelMeshesRef.current.length === 0) return;
 
     const rect = mountRef.current.getBoundingClientRect();
     const x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -467,7 +605,7 @@ export const ThreeRoomMockup: React.FC<Props> = ({
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(new THREE.Vector2(x, y), cameraRef.current);
 
-    const intersects = raycaster.intersectObjects(panelsGroupRef.current.children);
+    const intersects = raycaster.intersectObjects(panelMeshesRef.current);
     const panelHit = intersects.find((hit) => typeof hit.object.userData?.panelIndex === 'number');
     if (panelHit) {
       onSelectPanel(panelHit.object.userData.panelIndex);
@@ -476,13 +614,14 @@ export const ThreeRoomMockup: React.FC<Props> = ({
     }
   };
 
-  const handleMouseDown = (e: React.MouseEvent) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     isDragging.current = true;
     dragDistanceRef.current = 0;
     previousMousePosition.current = { x: e.clientX, y: e.clientY };
+    e.currentTarget.setPointerCapture(e.pointerId);
   };
 
-  const handleMouseMove = (e: React.MouseEvent) => {
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!isDragging.current || !cameraRef.current) return;
 
     const deltaX = e.clientX - previousMousePosition.current.x;
@@ -490,15 +629,28 @@ export const ThreeRoomMockup: React.FC<Props> = ({
     dragDistanceRef.current += Math.hypot(deltaX, deltaY);
 
     cameraRef.current.position.x -= deltaX * 0.015;
-    cameraRef.current.position.y += deltaY * 0.01;
-    cameraRef.current.position.y = Math.max(0.5, Math.min(wallDims.height + 2, cameraRef.current.position.y));
+    cameraRef.current.position.y = Math.max(
+      0.5,
+      Math.min(wallDims.height + 2, cameraRef.current.position.y + deltaY * 0.01)
+    );
     cameraRef.current.lookAt(cameraTarget.current);
-
     previousMousePosition.current = { x: e.clientX, y: e.clientY };
+    requestRender();
   };
 
-  const handleMouseUp = () => {
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     isDragging.current = false;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (!cameraRef.current) return;
+    const nextZ = Math.max(2.4, Math.min(22, cameraRef.current.position.z + e.deltaY * 0.008));
+    cameraRef.current.position.z = nextZ;
+    cameraRef.current.lookAt(cameraTarget.current);
+    requestRender();
   };
 
   const setCameraPreset = (preset: CameraPreset) => {
@@ -528,6 +680,7 @@ export const ThreeRoomMockup: React.FC<Props> = ({
       cameraTarget.current.set(0, 0, 0);
       cam.lookAt(cameraTarget.current);
     }
+    requestRender();
   };
 
   const selectedPanel = selectedPanelIndex !== null ? panels[selectedPanelIndex] ?? null : null;
@@ -537,12 +690,13 @@ export const ThreeRoomMockup: React.FC<Props> = ({
       {/* 3D WebGL Canvas */}
       <div
         ref={mountRef}
-        className="w-full h-full cursor-grab active:cursor-grabbing"
+        className="w-full h-full cursor-grab active:cursor-grabbing touch-none"
         onClick={handleCanvasClick}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onWheel={handleWheel}
       />
 
       {/* Floating Camera Preset Controls */}

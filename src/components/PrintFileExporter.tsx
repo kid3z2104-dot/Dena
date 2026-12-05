@@ -1,9 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CustomWallTexture, DecalStyle, WallDimensions } from '../types';
-import { calculateWallPanels, renderPrintPanelCanvasAsync } from '../utils/textureGenerator';
+import {
+  calculateWallPanels,
+  DEKA_PRINT_SUBPANELS,
+  renderDekaSubPanelCanvasAsync,
+  renderPrintPanelCanvasAsync,
+} from '../utils/textureGenerator';
 import { DriveAuthExpiredError, uploadFileToDrive } from '../services/googleDrive';
 import { ConfirmActionModal } from './ConfirmActionModal';
-import { Download, Printer, CheckCircle2, Image as ImageIcon, Sparkles, Cloud, AlertCircle } from 'lucide-react';
+import { Download, Printer, CheckCircle2, Image as ImageIcon, Sparkles, Cloud, AlertCircle, Scissors } from 'lucide-react';
 
 interface Props {
   wallDims: WallDimensions;
@@ -23,6 +28,9 @@ export const PrintFileExporter: React.FC<Props> = ({
   const panels = useMemo(() => calculateWallPanels(wallDims), [wallDims]);
   const totalPanels = panels.length;
 
+  const [exportMode, setExportMode] = useState<'deka_900_1200' | 'module_full'>('deka_900_1200');
+  const [showSafetyGuides, setShowSafetyGuides] = useState<boolean>(true);
+  const [activeSubPanelId, setActiveSubPanelId] = useState<number>(1);
   const [activePanelTab, setActivePanelTab] = useState<number>(1);
   const [panelCanvasUrl, setPanelCanvasUrl] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState<boolean>(true);
@@ -39,49 +47,22 @@ export const PrintFileExporter: React.FC<Props> = ({
 
   const safePanelIdx = Math.min(Math.max(1, activePanelTab), totalPanels) - 1;
   const activePanel = panels[safePanelIdx];
+  const activeSubPanel = DEKA_PRINT_SUBPANELS.find((p) => p.id === activeSubPanelId) || DEKA_PRINT_SUBPANELS[0];
 
-  useEffect(() => {
-    if (!activePanel) return;
-    let cancelled = false;
-    setIsGenerating(true);
-
-    const timer = setTimeout(async () => {
-      const canvas = await renderPrintPanelCanvasAsync({
-        panelNumber: activePanel.id,
-        totalPanels,
-        panelStartX: activePanel.startX,
-        panelWidthM: activePanel.width,
-        standardPanelWidthM: wallDims.panelWidth,
-        wallLengthM: wallDims.length,
-        panelHeightM: wallDims.height,
+  const renderCurrentCanvas = async () => {
+    if (exportMode === 'deka_900_1200') {
+      return renderDekaSubPanelCanvasAsync({
+        subPanelId: activeSubPanel.id,
         style,
-        overlapMm: wallDims.overlapMargin,
         customTexture,
+        showSafetyGuides,
       });
-      if (!cancelled) {
-        setPanelCanvasUrl(canvas.toDataURL('image/png'));
-        setIsGenerating(false);
-      }
-    }, 60);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [activePanel, totalPanels, wallDims, style, customTexture]);
-
-  const getPanelFileName = (panelNumber: number) => {
-    const p = panels[Math.min(Math.max(1, panelNumber), totalPanels) - 1];
-    return `Decal_3D_${style.id}_Panel_${panelNumber}_of_${totalPanels}_(${p.width}mx${wallDims.height}m).png`;
-  };
-
-  const handleDownloadPanel = async (panelNumber: number) => {
-    const p = panels[Math.min(Math.max(1, panelNumber), totalPanels) - 1];
-    const canvas = await renderPrintPanelCanvasAsync({
-      panelNumber: p.id,
+    }
+    return renderPrintPanelCanvasAsync({
+      panelNumber: activePanel.id,
       totalPanels,
-      panelStartX: p.startX,
-      panelWidthM: p.width,
+      panelStartX: activePanel.startX,
+      panelWidthM: activePanel.width,
       standardPanelWidthM: wallDims.panelWidth,
       wallLengthM: wallDims.length,
       panelHeightM: wallDims.height,
@@ -89,8 +70,52 @@ export const PrintFileExporter: React.FC<Props> = ({
       overlapMm: wallDims.overlapMargin,
       customTexture,
     });
+  };
+
+  useEffect(() => {
+    if (!activePanel) return;
+    let cancelled = false;
+    let createdUrl: string | null = null;
+    setIsGenerating(true);
+
+    const timer = setTimeout(async () => {
+      const canvas = await renderCurrentCanvas();
+      if (cancelled) return;
+      canvas.toBlob((blob) => {
+        if (cancelled) return;
+        if (blob) {
+          createdUrl = URL.createObjectURL(blob);
+          setPanelCanvasUrl((prev) => {
+            if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+            return createdUrl;
+          });
+        } else {
+          setPanelCanvasUrl(canvas.toDataURL('image/png'));
+        }
+        setIsGenerating(false);
+      }, 'image/png');
+    }, 30);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [exportMode, activeSubPanel, showSafetyGuides, activePanel, totalPanels, wallDims, style, customTexture]);
+
+  const getCurrentFileName = () => {
+    if (exportMode === 'deka_900_1200') {
+      return `DEKA_${activeSubPanel.code}_${activeSubPanel.widthMm}x2500mm_76.2dpi_(${activeSubPanel.masterPxW}x${activeSubPanel.masterPxH}px).png`;
+    }
+    return `Decal_3D_${style.id}_Panel_${activePanel.id}_of_${totalPanels}_(${activePanel.width}mx${wallDims.height}m).png`;
+  };
+
+  const handleDownloadCurrent = async () => {
+    const canvas = await renderCurrentCanvas();
     const link = document.createElement('a');
-    link.download = getPanelFileName(p.id);
+    link.download = getCurrentFileName();
     link.href = canvas.toDataURL('image/png');
     link.click();
   };
@@ -100,18 +125,7 @@ export const PrintFileExporter: React.FC<Props> = ({
     setIsUploadingToDrive(true);
     setDriveNotice(null);
     try {
-      const canvas = await renderPrintPanelCanvasAsync({
-        panelNumber: activePanel.id,
-        totalPanels,
-        panelStartX: activePanel.startX,
-        panelWidthM: activePanel.width,
-        standardPanelWidthM: wallDims.panelWidth,
-        wallLengthM: wallDims.length,
-        panelHeightM: wallDims.height,
-        style,
-        overlapMm: wallDims.overlapMargin,
-        customTexture,
-      });
+      const canvas = await renderCurrentCanvas();
       const blob = await new Promise<Blob>((resolve, reject) => {
         canvas.toBlob((b) => {
           if (b) resolve(b);
@@ -119,7 +133,7 @@ export const PrintFileExporter: React.FC<Props> = ({
         }, 'image/png');
       });
 
-      const fileName = getPanelFileName(activePanel.id);
+      const fileName = getCurrentFileName();
       await uploadFileToDrive({
         fileName,
         mimeType: 'image/png',
@@ -150,10 +164,12 @@ export const PrintFileExporter: React.FC<Props> = ({
         <div>
           <h3 className="text-lg font-bold text-neutral-100 flex items-center gap-2">
             <Printer className="w-5 h-5 text-amber-400" />
-            Xuất File In Kỹ Thuật (High-Res 3D Print File Generator)
+            Xuất File In Kỹ Thuật (DEKA 900|1200|1200|900 mm &amp; Module 4.2m)
           </h3>
           <p className="text-xs text-neutral-400 mt-1">
-            Mỗi file in được định dạng chuẩn khổ {wallDims.panelWidth}m × {wallDims.height}m kèm dấu canh lề (crop marks) và mép giáp mí {wallDims.overlapMargin}mm.
+            {exportMode === 'deka_900_1200'
+              ? 'Chuẩn 03_Print_Panels_3pxmm/ (76.2 DPI · 3 px/mm): chia 4 khổ 900 | 1200 | 1200 | 900 mm với dấu crop mark và vạch kiểm định lề gỗ 95 mm / Origami ≥ 55 mm.'
+              : `Mỗi file in được định dạng chuẩn khổ ${wallDims.panelWidth}m × ${wallDims.height}m kèm dấu canh lề (crop marks) và mép giáp mí ${wallDims.overlapMargin}mm.`}
           </p>
         </div>
 
@@ -170,18 +186,64 @@ export const PrintFileExporter: React.FC<Props> = ({
             className="flex items-center gap-2 bg-neutral-800 hover:bg-neutral-700 text-neutral-100 border border-neutral-700 font-semibold px-4 py-2 rounded-xl text-xs shadow-md transition-all"
           >
             <Cloud className="w-4 h-4 text-amber-400" />
-            {isDriveConnected ? `Lưu Tấm ${activePanel.id} Lên Drive` : 'Kết nối Drive để lưu'}
+            {isDriveConnected
+              ? `Lưu ${exportMode === 'deka_900_1200' ? activeSubPanel.code : `Tấm ${activePanel.id}`} Lên Drive`
+              : 'Kết nối Drive để lưu'}
           </button>
 
           <button
             type="button"
-            onClick={() => handleDownloadPanel(activePanel.id)}
+            onClick={handleDownloadCurrent}
             className="flex items-center gap-2 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-semibold px-4 py-2 rounded-xl text-xs shadow-lg transition-all"
           >
             <Download className="w-4 h-4" />
-            Tải File In Tấm Số {activePanel.id} (.PNG)
+            Tải File In {exportMode === 'deka_900_1200' ? activeSubPanel.code : `Tấm Số ${activePanel.id}`} (.PNG)
           </button>
         </div>
+      </div>
+
+      {/* Mode Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-neutral-950 p-2.5 rounded-xl border border-neutral-800">
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Chế độ chia khổ in">
+          <button
+            type="button"
+            aria-pressed={exportMode === 'deka_900_1200'}
+            onClick={() => setExportMode('deka_900_1200')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+              exportMode === 'deka_900_1200'
+                ? 'bg-amber-500 text-neutral-950 shadow'
+                : 'text-neutral-400 hover:text-neutral-200'
+            }`}
+          >
+            <Scissors className="w-3.5 h-3.5" />
+            Chia Khổ Xưởng DEKA (900 | 1200 | 1200 | 900 mm)
+          </button>
+          <button
+            type="button"
+            aria-pressed={exportMode === 'module_full'}
+            onClick={() => setExportMode('module_full')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+              exportMode === 'module_full'
+                ? 'bg-amber-500 text-neutral-950 shadow'
+                : 'text-neutral-400 hover:text-neutral-200'
+            }`}
+          >
+            <ImageIcon className="w-3.5 h-3.5" />
+            Nguyên Module ({wallDims.panelWidth}m × {wallDims.height}m)
+          </button>
+        </div>
+
+        {exportMode === 'deka_900_1200' && (
+          <label className="flex items-center gap-2 text-xs text-neutral-300 cursor-pointer px-2">
+            <input
+              type="checkbox"
+              checked={showSafetyGuides}
+              onChange={(e) => setShowSafetyGuides(e.target.checked)}
+              className="accent-emerald-500"
+            />
+            <span>Hiển thị vạch lề an toàn (805 / 955 / MC 1,280mm)</span>
+          </label>
+        )}
       </div>
 
       {driveNotice && (
@@ -203,24 +265,43 @@ export const PrintFileExporter: React.FC<Props> = ({
 
       {/* Panel Selection Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-neutral-800">
-        {panels.map((p) => {
-          const isActive = activePanel.id === p.id;
-          return (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => setActivePanelTab(p.id)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium whitespace-nowrap transition-all border ${
-                isActive
-                  ? 'bg-amber-500 text-neutral-950 border-amber-400 font-bold shadow-md'
-                  : 'bg-neutral-950 text-neutral-300 border-neutral-800 hover:bg-neutral-800'
-              }`}
-            >
-              <ImageIcon className="w-3.5 h-3.5" />
-              Tấm {p.id} ({p.width}m × {p.height}m)
-            </button>
-          );
-        })}
+        {exportMode === 'deka_900_1200'
+          ? DEKA_PRINT_SUBPANELS.map((sub) => {
+              const isActive = activeSubPanel.id === sub.id;
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => setActiveSubPanelId(sub.id)}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium whitespace-nowrap transition-all border ${
+                    isActive
+                      ? 'bg-amber-500 text-neutral-950 border-amber-400 font-bold shadow-md'
+                      : 'bg-neutral-950 text-neutral-300 border-neutral-800 hover:bg-neutral-800'
+                  }`}
+                >
+                  <Scissors className="w-3.5 h-3.5" />
+                  {sub.code} ({sub.widthMm}mm · {sub.masterPxW}×{sub.masterPxH}px)
+                </button>
+              );
+            })
+          : panels.map((p) => {
+              const isActive = activePanel.id === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setActivePanelTab(p.id)}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium whitespace-nowrap transition-all border ${
+                    isActive
+                      ? 'bg-amber-500 text-neutral-950 border-amber-400 font-bold shadow-md'
+                      : 'bg-neutral-950 text-neutral-300 border-neutral-800 hover:bg-neutral-800'
+                  }`}
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  Tấm {p.id} ({p.width}m × {p.height}m)
+                </button>
+              );
+            })}
       </div>
 
       {/* High-Res Preview Display */}
@@ -228,19 +309,22 @@ export const PrintFileExporter: React.FC<Props> = ({
         {isGenerating || !panelCanvasUrl ? (
           <div className="py-20 flex flex-col items-center gap-3 text-amber-400 text-xs">
             <Sparkles className="w-6 h-6 animate-spin" />
-            <span>Đang tạo file in độ phân giải cao cho Tấm {activePanel.id}...</span>
+            <span>
+              Đang tạo file in độ phân giải cao cho{' '}
+              {exportMode === 'deka_900_1200' ? activeSubPanel.code : `Tấm ${activePanel.id}`}...
+            </span>
           </div>
         ) : (
           <div className="relative group max-w-full">
             <img
               src={panelCanvasUrl}
-              alt={`Print Panel ${activePanel.id}`}
+              alt={exportMode === 'deka_900_1200' ? `Print ${activeSubPanel.code}` : `Print Panel ${activePanel.id}`}
               className="max-h-[460px] rounded-lg border border-neutral-700 shadow-2xl object-contain"
             />
             <div className="absolute inset-0 bg-neutral-950/40 opacity-0 group-hover:opacity-100 transition-opacity rounded-lg flex items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={() => handleDownloadPanel(activePanel.id)}
+                onClick={handleDownloadCurrent}
                 className="bg-amber-500 text-neutral-950 font-bold px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 shadow-xl hover:bg-amber-400 transition-all"
               >
                 <Download className="w-4 h-4" /> Tải Xuống File In Chuẩn UV
@@ -288,7 +372,7 @@ export const PrintFileExporter: React.FC<Props> = ({
         title="Lưu file in lên Google Drive?"
         description="Ứng dụng sẽ tải tệp hình ảnh PNG độ phân giải cao của tấm in này lên Google Drive của bạn."
         details={[
-          `Tên tệp: ${getPanelFileName(activePanel.id)}`,
+          `Tên tệp: ${getCurrentFileName()}`,
           `Mẫu thiết kế: ${customTexture ? customTexture.name : style.nameVi}`,
         ]}
         confirmLabel="Xác nhận lưu lên Drive"

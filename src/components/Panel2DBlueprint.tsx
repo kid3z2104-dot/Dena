@@ -1,13 +1,14 @@
 import React, { useMemo } from 'react';
 import { DecalStyle, WallDimensions } from '../types';
-import { calculateWallPanels } from '../utils/textureGenerator';
-import { Layers, Scissors, Check, ZoomIn, Info } from 'lucide-react';
+import { calculateWallPanels, DEKA_PRINT_SUBPANELS } from '../utils/textureGenerator';
+import { Layers, Scissors, Check, ZoomIn, Info, ShieldCheck, ArrowUpRight } from 'lucide-react';
 
 interface Props {
   wallDims: WallDimensions;
   style: DecalStyle;
   selectedPanelIndex: number | null;
   onSelectPanel: (index: number | null) => void;
+  onOpenHandoffPortal?: () => void;
 }
 
 export const Panel2DBlueprint: React.FC<Props> = ({
@@ -15,6 +16,7 @@ export const Panel2DBlueprint: React.FC<Props> = ({
   style,
   selectedPanelIndex,
   onSelectPanel,
+  onOpenHandoffPortal,
 }) => {
   const panels = useMemo(() => calculateWallPanels(wallDims), [wallDims]);
   const totalPanels = panels.length;
@@ -187,6 +189,53 @@ export const Panel2DBlueprint: React.FC<Props> = ({
           </div>
         </div>
       )}
+
+      {/* Official DEKA Module A 900 | 1200 | 1200 | 900 mm Print-Shop Cut Breakdown */}
+      <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h4 className="text-sm font-bold text-neutral-100 flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-400" />
+              Phân Khổ In Xưởng Cho Mỗi Module A 4,200 mm (900 | 1200 | 1200 | 900 mm @ 76.2 DPI)
+            </h4>
+            <p className="text-xs text-neutral-400 mt-0.5">
+              Vết cắt P1|P2 (900 mm) &amp; P3|P4 (3,300 mm) giữ lề gỗ 95 mm (805 / 3,395 mm) và lề Origami ≥ 55 mm (955 / 3,245 mm); tâm P2|P3 (2,100 mm) đi qua vùng phẳng MC 1,280 mm.
+            </p>
+          </div>
+          {onOpenHandoffPortal && (
+            <button
+              type="button"
+              onClick={onOpenHandoffPortal}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-neutral-950 transition-colors"
+            >
+              <span>Mở Bản Vẽ Cắt &amp; Lề An Toàn Chi Tiết</span>
+              <ArrowUpRight className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex gap-2 min-w-[640px] overflow-x-auto pb-1">
+          {DEKA_PRINT_SUBPANELS.map((sub) => (
+            <div
+              key={sub.id}
+              style={{ width: `${(sub.widthMm / 4200) * 100}%` }}
+              className="bg-neutral-900 border border-neutral-800 rounded-lg p-3 flex flex-col justify-between gap-1.5"
+            >
+              <div className="flex items-center justify-between text-[11px] font-mono">
+                <span className="font-bold text-amber-400">{sub.code}</span>
+                <span className="text-neutral-400">{sub.startMm}–{sub.endMm}mm</span>
+              </div>
+              <div className="text-sm font-mono font-bold text-neutral-100">
+                {sub.widthMm} × 2,500 mm
+              </div>
+              <div className="text-[11px] font-mono text-emerald-400">
+                {sub.masterPxW} × {sub.masterPxH} px
+              </div>
+              <div className="text-[11px] text-neutral-400 leading-snug">{sub.clearanceSummary}</div>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 };

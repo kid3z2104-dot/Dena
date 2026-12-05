@@ -80,5 +80,25 @@ export interface StudioProjectSnapshot {
   showSeamLines: boolean;
 }
 
-export type ViewMode = '3d_mockup' | '2d_blueprint' | 'print_panels' | 'cost_estimate' | 'google_drive';
+export interface DekaPrintSubPanel {
+  id: number;
+  code: string;
+  startMm: number;
+  endMm: number;
+  widthMm: number;
+  heightMm: number;
+  masterPxW: number;
+  masterPxH: number;
+  dpi: number;
+  zoneSummary: string;
+  clearanceSummary: string;
+}
+
+export type ViewMode =
+  | '3d_mockup'
+  | '2d_blueprint'
+  | 'print_panels'
+  | 'handoff_portal'
+  | 'cost_estimate'
+  | 'google_drive';
 export type CameraPreset = 'overview' | 'walkthrough' | 'close_panel' | 'top_down';

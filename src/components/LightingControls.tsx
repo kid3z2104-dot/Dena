@@ -33,9 +33,9 @@ export const LightingControls: React.FC<Props> = ({
   return (
     <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-5 space-y-5">
       <div className="flex items-center justify-between gap-2">
-        <h4 className="text-sm font-bold text-neutral-100 flex items-center gap-2">
-          <Sliders className="w-4 h-4 text-amber-400" /> Tùy Chỉnh Ánh Sáng & Khổ Tấm
-        </h4>
+        <h2 className="text-sm font-bold text-neutral-100 flex items-center gap-2">
+          <Sliders className="w-4 h-4 text-amber-400" /> Tùy Chỉnh Ánh Sáng &amp; Khổ Tấm
+        </h2>
         <span className="text-[11px] text-amber-400 font-semibold bg-amber-500/10 px-2.5 py-1 rounded-full border border-amber-500/20">
           Mô phỏng LED
         </span>

@@ -12,10 +12,10 @@ export const StyleSelector: React.FC<Props> = ({ selectedStyle, onSelectStyle })
   return (
     <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-5 space-y-4">
       <div className="flex items-center justify-between">
-        <h4 className="text-sm font-bold text-neutral-100 flex items-center gap-2">
+        <h2 className="text-sm font-bold text-neutral-100 flex items-center gap-2">
           <Palette className="w-4 h-4 text-amber-400" />
           Bộ Mẫu Bề Mặt 3D Decal (Style Preset Gallery)
-        </h4>
+        </h2>
         <span className="text-[11px] text-neutral-400">
           {PRESET_STYLES.length} Mẫu Luxury Thiết Kế Sẵn
         </span>

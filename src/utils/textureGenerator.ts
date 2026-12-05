@@ -609,3 +609,191 @@ export async function renderPrintPanelCanvasAsync(params: {
   drawPrintOverlays(ctx, canvasWidth, canvasHeight, panelNumber, totalPanels, panelWidthM, panelHeightM, overlapMm);
   return canvas;
 }
+
+export const DEKA_MODULE_WIDTH_MM = 4200;
+export const DEKA_MODULE_HEIGHT_MM = 2500;
+export const DEKA_MASTER_PX_PER_MM = 3; // 76.2 DPI -> 12,600 x 7,500 px
+
+export const DEKA_PRINT_SUBPANELS = [
+  {
+    id: 1,
+    code: 'Panel_01',
+    startMm: 0,
+    endMm: 900,
+    widthMm: 900,
+    heightMm: 2500,
+    masterPxW: 2700,
+    masterPxH: 7500,
+    dpi: 76.2,
+    zoneSummary: 'Cánh lam gỗ óc chó khói (0–805 mm) + đệm đá tĩnh 95 mm trước P1|P2',
+    clearanceSummary: 'Lề gỗ óc chó 95 mm (kết thúc 805 mm)',
+  },
+  {
+    id: 2,
+    code: 'Panel_02',
+    startMm: 900,
+    endMm: 2100,
+    widthMm: 1200,
+    heightMm: 2500,
+    masterPxW: 3600,
+    masterPxH: 7500,
+    dpi: 76.2,
+    zoneSummary: 'Đệm Origami trái (900–955 mm) + khối Origami & khe Onyx + 1/2 vùng MC',
+    clearanceSummary: 'Lề Origami ≥ 55 mm (từ 955 mm) · Tâm cắt P2|P3 @ 2,100 mm',
+  },
+  {
+    id: 3,
+    code: 'Panel_03',
+    startMm: 2100,
+    endMm: 3300,
+    widthMm: 1200,
+    heightMm: 2500,
+    masterPxW: 3600,
+    masterPxH: 7500,
+    dpi: 76.2,
+    zoneSummary: '1/2 vùng MC Honed Travertine + khe Onyx & Origami phải + đệm 55 mm',
+    clearanceSummary: 'Vùng phẳng MC 1,280 mm · Lề Origami ≥ 55 mm (đến 3,245 mm)',
+  },
+  {
+    id: 4,
+    code: 'Panel_04',
+    startMm: 3300,
+    endMm: 4200,
+    widthMm: 900,
+    heightMm: 2500,
+    masterPxW: 2700,
+    masterPxH: 7500,
+    dpi: 76.2,
+    zoneSummary: 'Khoảng đệm đá tĩnh 95 mm (3,300–3,395 mm) + cánh gỗ óc chó phải',
+    clearanceSummary: 'Lề gỗ óc chó 95 mm (bắt đầu 3,395 mm)',
+  },
+];
+
+/**
+ * Renders an exact DEKA 900 | 1200 | 1200 | 900 mm print-shop sub-panel proof canvas
+ * cropped strictly by millimeter range from Module A (4,200 x 2,500 mm) with crop marks
+ * and safety clearance markers.
+ */
+export async function renderDekaSubPanelCanvasAsync(params: {
+  subPanelId: number;
+  style: DecalStyle;
+  customTexture?: CustomWallTexture | null;
+  driftMm?: number;
+  showSafetyGuides?: boolean;
+}): Promise<HTMLCanvasElement> {
+  const { subPanelId, style, customTexture = null, driftMm = 0, showSafetyGuides = true } = params;
+  const sub = DEKA_PRINT_SUBPANELS.find((p) => p.id === subPanelId) || DEKA_PRINT_SUBPANELS[0];
+
+  const startMm = Math.max(0, sub.id === 1 ? 0 : sub.startMm + driftMm);
+  const endMm = Math.min(DEKA_MODULE_WIDTH_MM, sub.id === 4 ? DEKA_MODULE_WIDTH_MM : sub.endMm + driftMm);
+  const spanMm = Math.max(200, endMm - startMm);
+
+  const drawH = 1250;
+  const drawW = Math.round((drawH * spanMm) / DEKA_MODULE_HEIGHT_MM);
+  const padX = 52;
+  const padTop = 82;
+  const padBot = 62;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = drawW + padX * 2;
+  canvas.height = drawH + padTop + padBot;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  ctx.fillStyle = '#0e0c0a';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Header technical title
+  ctx.fillStyle = '#e2c596';
+  ctx.font = 'bold 18px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText(
+    `DEKA QUIET MONOLITH · ${sub.code.toUpperCase()} (${spanMm} × 2,500 mm)`,
+    padX,
+    34
+  );
+  ctx.fillStyle = '#bdb3a4';
+  ctx.font = '13px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText(
+    `X: ${startMm}–${endMm} mm | Master: ${sub.masterPxW} × ${sub.masterPxH} px @ 76.2 DPI (3 px/mm)`,
+    padX,
+    58
+  );
+
+  const imageUrl = customTexture?.url || style.textureUrl;
+  let drewImage = false;
+  if (imageUrl) {
+    try {
+      const img = await loadImageElement(imageUrl);
+      const sx = (startMm / DEKA_MODULE_WIDTH_MM) * img.naturalWidth;
+      const sw = (spanMm / DEKA_MODULE_WIDTH_MM) * img.naturalWidth;
+      ctx.drawImage(img, sx, 0, sw, img.naturalHeight, padX, padTop, drawW, drawH);
+      drewImage = true;
+    } catch {
+      drewImage = false;
+    }
+  }
+
+  if (!drewImage) {
+    const fullModule = generateProceduralDecalCanvas(style, 2100, 1250, 'diffuse');
+    const sx = (startMm / DEKA_MODULE_WIDTH_MM) * fullModule.width;
+    const sw = (spanMm / DEKA_MODULE_WIDTH_MM) * fullModule.width;
+    ctx.drawImage(fullModule, sx, 0, sw, fullModule.height, padX, padTop, drawW, drawH);
+  }
+
+  if (showSafetyGuides) {
+    const mmToX = (mm: number) => padX + ((mm - startMm) / spanMm) * drawW;
+    const boundaries = [
+      { mm: 805, label: 'Gỗ 805mm', color: '#34d399' },
+      { mm: 955, label: 'Origami 955mm', color: '#34d399' },
+      { mm: 1460, label: 'MC Safe 1460mm', color: '#38bdf8' },
+      { mm: 2740, label: 'MC Safe 2740mm', color: '#38bdf8' },
+      { mm: 3245, label: 'Origami 3245mm', color: '#34d399' },
+      { mm: 3395, label: 'Gỗ 3395mm', color: '#34d399' },
+    ];
+    boundaries.forEach((b) => {
+      if (b.mm > startMm + 5 && b.mm < endMm - 5) {
+        const x = mmToX(b.mm);
+        ctx.save();
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.moveTo(x, padTop);
+        ctx.lineTo(x, padTop + drawH);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(14,12,10,0.88)';
+        ctx.fillRect(Math.max(padX, Math.min(padX + drawW - 118, x - 58)), padTop + 14, 116, 22);
+        ctx.fillStyle = b.color;
+        ctx.font = 'bold 11px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(b.label, Math.max(padX + 58, Math.min(padX + drawW - 60, x)), padTop + 29);
+        ctx.restore();
+      }
+    });
+  }
+
+  // Corner Crop Marks
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 2;
+  const corners: Array<[number, number, number, number]> = [
+    [padX, padTop, -1, -1],
+    [padX + drawW, padTop, 1, -1],
+    [padX, padTop + drawH, -1, 1],
+    [padX + drawW, padTop + drawH, 1, 1],
+  ];
+  corners.forEach(([cx, cy, dx, dy]) => {
+    ctx.beginPath();
+    ctx.moveTo(cx + dx * 6, cy);
+    ctx.lineTo(cx + dx * 22, cy);
+    ctx.moveTo(cx, cy + dy * 6);
+    ctx.lineTo(cx, cy + dy * 22);
+    ctx.stroke();
+  });
+
+  // Footer clearance readout
+  ctx.fillStyle = '#34d399';
+  ctx.font = 'bold 13px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText(`✓ ${sub.clearanceSummary}`, padX, padTop + drawH + 38);
+
+  return canvas;
+}

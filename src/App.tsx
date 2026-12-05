@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { User } from 'firebase/auth';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   CustomWallTexture,
   DecalStyle,
@@ -11,15 +11,28 @@ import {
 import { PRESET_STYLES } from './data/presetStyles';
 import { calculateWallPanels } from './utils/textureGenerator';
 import { ThreeRoomMockup } from './components/ThreeRoomMockup';
-import { Panel2DBlueprint } from './components/Panel2DBlueprint';
-import { PrintFileExporter } from './components/PrintFileExporter';
-import { CostEstimatorModal } from './components/CostEstimatorModal';
 import { StyleSelector } from './components/StyleSelector';
 import { LightingControls } from './components/LightingControls';
-import { AiTextureModal } from './components/AiTextureModal';
-import { GoogleDriveWorkspace } from './components/GoogleDriveWorkspace';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
-import { googleSignIn, initAuth, logout } from './services/googleAuth';
+
+const Panel2DBlueprint = lazy(() =>
+  import('./components/Panel2DBlueprint').then((m) => ({ default: m.Panel2DBlueprint }))
+);
+const PrintFileExporter = lazy(() =>
+  import('./components/PrintFileExporter').then((m) => ({ default: m.PrintFileExporter }))
+);
+const CostEstimatorModal = lazy(() =>
+  import('./components/CostEstimatorModal').then((m) => ({ default: m.CostEstimatorModal }))
+);
+const AiTextureModal = lazy(() =>
+  import('./components/AiTextureModal').then((m) => ({ default: m.AiTextureModal }))
+);
+const GoogleDriveWorkspace = lazy(() =>
+  import('./components/GoogleDriveWorkspace').then((m) => ({ default: m.GoogleDriveWorkspace }))
+);
+const DekaHandoffPortal = lazy(() =>
+  import('./components/DekaHandoffPortal').then((m) => ({ default: m.DekaHandoffPortal }))
+);
 
 import {
   Layers,
@@ -29,6 +42,7 @@ import {
   Bot,
   ShieldCheck,
   HardDrive,
+  FileCheck2,
 } from 'lucide-react';
 
 export default function App() {
@@ -65,24 +79,38 @@ export default function App() {
   const [showSeamLines, setShowSeamLines] = useState<boolean>(true);
   const [isAiModalOpen, setIsAiModalOpen] = useState<boolean>(false);
 
-  // Google Workspace Auth State (token cached in-memory inside googleAuth.ts)
+  // Google Workspace Auth State (lazy-initialized to avoid loading Firebase SDK on initial render)
   const [needsAuth, setNeedsAuth] = useState<boolean>(true);
   const [googleUser, setGoogleUser] = useState<User | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState<boolean>(false);
+  const authSubscribedRef = useRef<boolean>(false);
 
   useEffect(() => {
-    const unsubscribe = initAuth(
-      (user) => {
-        setGoogleUser(user);
-        setNeedsAuth(false);
-      },
-      () => {
-        setGoogleUser(null);
-        setNeedsAuth(true);
+    if (viewMode !== 'google_drive' || authSubscribedRef.current) return;
+    let unsubscribe: (() => void) | undefined;
+    let cancelled = false;
+    import('./services/googleAuth').then(({ initAuth }) => {
+      if (cancelled) return;
+      authSubscribedRef.current = true;
+      unsubscribe = initAuth(
+        (user) => {
+          setGoogleUser(user);
+          setNeedsAuth(false);
+        },
+        () => {
+          setGoogleUser(null);
+          setNeedsAuth(true);
+        }
+      );
+    });
+    return () => {
+      cancelled = true;
+      if (unsubscribe) {
+        unsubscribe();
+        authSubscribedRef.current = false;
       }
-    );
-    return () => unsubscribe();
-  }, []);
+    };
+  }, [viewMode]);
 
   // Clamp selectedPanelIndex whenever wallDims changes reduce panel count
   useEffect(() => {
@@ -146,6 +174,7 @@ export default function App() {
   const handleGoogleLogin = async () => {
     setIsLoggingIn(true);
     try {
+      const { googleSignIn } = await import('./services/googleAuth');
       const result = await googleSignIn();
       if (result) {
         setGoogleUser(result.user);
@@ -159,6 +188,7 @@ export default function App() {
   };
 
   const handleGoogleLogout = async () => {
+    const { logout } = await import('./services/googleAuth');
     await logout();
     setGoogleUser(null);
     setNeedsAuth(true);
@@ -231,6 +261,18 @@ export default function App() {
               }`}
             >
               <Printer className="w-4 h-4" /> File In Kỹ Thuật
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setViewMode('handoff_portal')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                viewMode === 'handoff_portal'
+                  ? 'bg-amber-500 text-neutral-950 shadow-md'
+                  : 'text-neutral-400 hover:text-neutral-200'
+              }`}
+            >
+              <FileCheck2 className="w-4 h-4" /> Hồ Sơ Bàn Giao
             </button>
 
             <button
@@ -347,48 +389,67 @@ export default function App() {
           </div>
         )}
 
-        {/* VIEW MODE 2: 2D Blueprint Wall Splitting */}
-        {viewMode === '2d_blueprint' && (
-          <Panel2DBlueprint
-            wallDims={wallDims}
-            style={selectedStyle}
-            selectedPanelIndex={selectedPanelIndex}
-            onSelectPanel={setSelectedPanelIndex}
-          />
-        )}
+        {/* Lazy-loaded Secondary Workspace Views */}
+        <Suspense
+          fallback={
+            <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-12 text-center text-xs text-neutral-400">
+              Đang tải phân hệ studio...
+            </div>
+          }
+        >
+          {/* VIEW MODE 2: 2D Blueprint Wall Splitting */}
+          {viewMode === '2d_blueprint' && (
+            <Panel2DBlueprint
+              wallDims={wallDims}
+              style={selectedStyle}
+              selectedPanelIndex={selectedPanelIndex}
+              onSelectPanel={setSelectedPanelIndex}
+              onOpenHandoffPortal={() => setViewMode('handoff_portal')}
+            />
+          )}
 
-        {/* VIEW MODE 3: High-Res Print File Exporter */}
-        {viewMode === 'print_panels' && (
-          <PrintFileExporter
-            wallDims={wallDims}
-            style={selectedStyle}
-            customTexture={customTexture}
-            isDriveConnected={!needsAuth}
-            onRequireDriveAuth={() => setViewMode('google_drive')}
-          />
-        )}
+          {/* VIEW MODE 3: High-Res Print File Exporter */}
+          {viewMode === 'print_panels' && (
+            <PrintFileExporter
+              wallDims={wallDims}
+              style={selectedStyle}
+              customTexture={customTexture}
+              isDriveConnected={!needsAuth}
+              onRequireDriveAuth={() => setViewMode('google_drive')}
+            />
+          )}
 
-        {/* VIEW MODE 4: Vietnamese Construction Cost Estimator */}
-        {viewMode === 'cost_estimate' && <CostEstimatorModal wallDims={wallDims} />}
+          {/* VIEW MODE 3B: Official DEKA Quiet Monolith Handoff Portal */}
+          {viewMode === 'handoff_portal' && (
+            <DekaHandoffPortal
+              wallDims={wallDims}
+              style={selectedStyle}
+              customTexture={customTexture}
+            />
+          )}
 
-        {/* VIEW MODE 5: Google Drive Integration Workspace */}
-        {viewMode === 'google_drive' && (
-          <GoogleDriveWorkspace
-            user={googleUser}
-            needsAuth={needsAuth}
-            isLoggingIn={isLoggingIn}
-            onLogin={handleGoogleLogin}
-            onLogout={handleGoogleLogout}
-            onAuthExpired={() => setNeedsAuth(true)}
-            wallDims={wallDims}
-            selectedStyle={selectedStyle}
-            lighting={lighting}
-            showSeamLines={showSeamLines}
-            activeTexture={customTexture}
-            onApplyDriveTexture={handleApplyDriveTexture}
-            onLoadProject={handleLoadDriveProject}
-          />
-        )}
+          {/* VIEW MODE 4: Vietnamese Construction Cost Estimator */}
+          {viewMode === 'cost_estimate' && <CostEstimatorModal wallDims={wallDims} />}
+
+          {/* VIEW MODE 5: Google Drive Integration Workspace */}
+          {viewMode === 'google_drive' && (
+            <GoogleDriveWorkspace
+              user={googleUser}
+              needsAuth={needsAuth}
+              isLoggingIn={isLoggingIn}
+              onLogin={handleGoogleLogin}
+              onLogout={handleGoogleLogout}
+              onAuthExpired={() => setNeedsAuth(true)}
+              wallDims={wallDims}
+              selectedStyle={selectedStyle}
+              lighting={lighting}
+              showSeamLines={showSeamLines}
+              activeTexture={customTexture}
+              onApplyDriveTexture={handleApplyDriveTexture}
+              onLoadProject={handleLoadDriveProject}
+            />
+          )}
+        </Suspense>
       </main>
 
       {/* Footer */}
@@ -397,7 +458,7 @@ export default function App() {
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-amber-400" />
             <span>
-              Phân giải file in UV 3D 150 DPI • Khổ tiêu chuẩn {wallDims.panelWidth}m × {wallDims.height}m • Giáp mí đè {wallDims.overlapMargin}mm
+              Phân giải Print Master 3 px/mm (76.2 DPI) • Khổ tiêu chuẩn {wallDims.panelWidth}m × {wallDims.height}m • Giáp mí đè {wallDims.overlapMargin}mm
             </span>
           </div>
           <div className="text-neutral-500">
@@ -406,23 +467,27 @@ export default function App() {
         </div>
       </footer>
 
-      {/* AI Texture Assistant Modal */}
-      <AiTextureModal
-        isOpen={isAiModalOpen}
-        onClose={() => setIsAiModalOpen(false)}
-        style={selectedStyle}
-        wallDims={wallDims}
-        onApplyAiStyle={(s) => {
-          handleClearCustomTexture();
-          setSelectedStyle(s);
-          setLighting((prev) => ({
-            ...prev,
-            ledEnabled: s.hasLedStrips,
-            ledColor: s.ledColor,
-            ledIntensity: s.ledIntensity,
-          }));
-        }}
-      />
+      {/* AI Texture Assistant Modal (mounted only when opened) */}
+      {isAiModalOpen && (
+        <Suspense fallback={null}>
+          <AiTextureModal
+            isOpen={isAiModalOpen}
+            onClose={() => setIsAiModalOpen(false)}
+            style={selectedStyle}
+            wallDims={wallDims}
+            onApplyAiStyle={(s) => {
+              handleClearCustomTexture();
+              setSelectedStyle(s);
+              setLighting((prev) => ({
+                ...prev,
+                ledEnabled: s.hasLedStrips,
+                ledColor: s.ledColor,
+                ledIntensity: s.ledIntensity,
+              }));
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

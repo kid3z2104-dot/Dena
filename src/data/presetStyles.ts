@@ -3,9 +3,9 @@ import { DecalStyle } from '../types';
 export const PRESET_STYLES: DecalStyle[] = [
   {
     id: 'deka_vbevel_signature_v3',
-    name: 'DEKA UV V-Bevel Signature (v3 Enhanced)',
-    nameVi: 'DEKA V-Bevel Signature — Đá Travertine Origami & Lam Óc Chó',
-    description: 'Bản nâng cấp v3 chuẩn 4 Bay (4.2m × 2.5m): đá Roman Travertine cắt vát V-Bevel nổi 3D, khe LED 2700K giấu cạnh, nẹp đồng Champagne và lam gỗ óc chó khói 28mm liền mạch.',
+    name: 'DEKA Signature Quiet Monolith (v3 Official)',
+    nameVi: 'DEKA Quiet Monolith — Origami Travertine, Smoked Walnut & Canyon Slits',
+    description: 'Hồ sơ kiến trúc & in ấn chính thức 4 Module A (16,800 × 2,500 mm, 3 px/mm @ 76.2 DPI): Đá Travertine Warm Taupe Honed Monolith, lam gỗ óc chó khói (lề cắt 95 mm), khe sáng Honey Onyx & đèn cove 2700K gián tiếp chuẩn MC livestream.',
     category: 'stone_gold',
     primaryColor: '#241710',
     secondaryColor: '#6f5b49',
