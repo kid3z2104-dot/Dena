@@ -1,8 +1,45 @@
-import { DecalStyle } from '../types';
+import { CustomWallTexture, DecalStyle, PanelInfo, WallDimensions } from '../types';
+
+/**
+ * Computes exact wall panel divisions using integer-millimeter arithmetic
+ * so IEEE-754 modulo errors (e.g. 16.8 % 4.2) never create phantom partial panels.
+ */
+export function calculateWallPanels(wallDims: WallDimensions): PanelInfo[] {
+  const lengthMm = Math.max(100, Math.round(wallDims.length * 1000));
+  const panelMm = Math.max(100, Math.round(wallDims.panelWidth * 1000));
+  const fullCount = Math.floor(lengthMm / panelMm);
+  const remMm = lengthMm - fullCount * panelMm;
+  const hasPartial = remMm > 50;
+  const totalPanels = Math.max(1, hasPartial ? fullCount + 1 : fullCount);
+
+  return Array.from({ length: totalPanels }).map((_, idx) => {
+    const isLast = idx === totalPanels - 1;
+    const widthMm = isLast && hasPartial ? remMm : Math.min(panelMm, lengthMm - idx * panelMm);
+    const startMm = idx * panelMm;
+    const endMm = startMm + widthMm;
+    const width = parseFloat((widthMm / 1000).toFixed(2));
+    const startX = parseFloat((startMm / 1000).toFixed(2));
+    const endX = parseFloat((endMm / 1000).toFixed(2));
+    const area = parseFloat((width * wallDims.height).toFixed(2));
+
+    return {
+      id: idx + 1,
+      name: `Tấm ${idx + 1}`,
+      startX,
+      endX,
+      width,
+      height: wallDims.height,
+      area,
+      isPartial: isLast && hasPartial,
+      overlapLeftMm: idx > 0 ? wallDims.overlapMargin : 0,
+      overlapRightMm: idx < totalPanels - 1 ? wallDims.overlapMargin : 0,
+    };
+  });
+}
 
 /**
  * Generates procedural canvas textures (diffuse, bump, roughness, emissive)
- * that tile seamlessly across 4m x 2.5m panels.
+ * that tile seamlessly across standard module panels.
  */
 export function generateProceduralDecalCanvas(
   style: DecalStyle,
@@ -16,7 +53,6 @@ export function generateProceduralDecalCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
 
-  // Background base
   if (type === 'emissive') {
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, width, height);
@@ -27,19 +63,17 @@ export function generateProceduralDecalCanvas(
     ctx.fillStyle = '#888888';
     ctx.fillRect(0, 0, width, height);
   } else {
-    // Diffuse background
     ctx.fillStyle = style.primaryColor;
     ctx.fillRect(0, 0, width, height);
-    
-    // Add realistic subtle stone/concrete grain texture
     addNoiseTexture(ctx, width, height, 0.04);
   }
 
-  // Draw pattern based on style
-  const panelCountInTexture = 1; // Represents 1 standard 4m x 2.5m panel
-  const sectionWidth = width / panelCountInTexture;
+  const sectionWidth = width;
 
   switch (style.patternType) {
+    case 'deka_vbevel_v3':
+      drawDekaVBevelPattern(ctx, width, height, style, type);
+      break;
     case 'slats_and_stone':
     case 'wavy_relief':
       drawSlatsAndStonePattern(ctx, width, height, style, type, sectionWidth);
@@ -55,6 +89,88 @@ export function generateProceduralDecalCanvas(
   }
 
   return canvas;
+}
+
+function drawDekaVBevelPattern(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  style: DecalStyle,
+  type: 'diffuse' | 'bump' | 'emissive' | 'roughness'
+) {
+  const xOuterTop = width * (420 / 4200);
+  const xOuterBot = width * (1120 / 4200);
+  const xInner = width * (1680 / 4200);
+
+  if (type === 'emissive') {
+    // Top linear 2700K cove + asymmetric diagonal V-bevel LED canyons
+    const topGrad = ctx.createLinearGradient(0, 0, 0, height * 0.14);
+    topGrad.addColorStop(0, style.ledColor);
+    topGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = topGrad;
+    ctx.fillRect(0, 0, width, height * 0.14);
+
+    ctx.strokeStyle = style.ledColor;
+    ctx.lineWidth = Math.max(3, width * 0.0028);
+    ctx.beginPath();
+    ctx.moveTo(xOuterBot, 0);
+    ctx.lineTo(xInner, height);
+    ctx.moveTo(width - xOuterBot, 0);
+    ctx.lineTo(width - xInner, height);
+    ctx.stroke();
+    return;
+  }
+
+  // Background 28 mm smoked walnut vertical micro-flutes
+  const fluteCount = 150;
+  const pitch = width / fluteCount;
+  for (let i = 0; i < fluteCount; i++) {
+    const fx = i * pitch;
+    ctx.fillStyle = type === 'bump' ? '#d8d8d8' : '#2a1c14';
+    ctx.fillRect(fx + pitch * 0.14, 0, pitch * 0.72, height);
+    ctx.fillStyle = type === 'bump' ? '#202020' : '#0b0806';
+    ctx.fillRect(fx, 0, pitch * 0.14, height);
+    ctx.fillRect(fx + pitch * 0.86, 0, pitch * 0.14, height);
+  }
+
+  // Sculpted Travertine V-Bevel trapezoid monolith
+  ctx.beginPath();
+  ctx.moveTo(xOuterTop, 0);
+  ctx.lineTo(width - xOuterTop, 0);
+  ctx.lineTo(width - xOuterBot, height);
+  ctx.lineTo(xOuterBot, height);
+  ctx.closePath();
+
+  if (type === 'bump') {
+    ctx.fillStyle = '#c0c0c0';
+    ctx.fill();
+  } else {
+    const stoneGrad = ctx.createLinearGradient(0, 0, 0, height);
+    stoneGrad.addColorStop(0, '#9c8369');
+    stoneGrad.addColorStop(0.28, '#6e5c4c');
+    stoneGrad.addColorStop(1, '#4f4237');
+    ctx.fillStyle = stoneGrad;
+    ctx.fill();
+  }
+
+  // Vertical architectural shadow joints
+  const joints = [xOuterBot, xInner, width - xInner, width - xOuterBot];
+  ctx.fillStyle = type === 'bump' ? '#151515' : '#120f0d';
+  joints.forEach((jx) => {
+    ctx.fillRect(jx - 2, 0, 4, height);
+  });
+
+  // Glowing V-bevel canyon accents
+  if (type === 'diffuse') {
+    ctx.strokeStyle = style.ledColor;
+    ctx.lineWidth = Math.max(2, width * 0.002);
+    ctx.beginPath();
+    ctx.moveTo(xOuterBot, 0);
+    ctx.lineTo(xInner, height);
+    ctx.moveTo(width - xOuterBot, 0);
+    ctx.lineTo(width - xInner, height);
+    ctx.stroke();
+  }
 }
 
 function addNoiseTexture(ctx: CanvasRenderingContext2D, width: number, height: number, opacity: number) {
@@ -77,21 +193,17 @@ function drawSlatsAndStonePattern(
   type: string,
   sectionWidth: number
 ) {
-  // Divided into vertical sections matching 4m panel proportions
-  // A 4m panel contains: 1) Stone wave section, 2) Fluted slat section, 3) Smooth dark panel, 4) LED border channels
   const numModules = 4;
   const moduleW = sectionWidth / numModules;
 
   for (let m = 0; m < numModules; m++) {
     const xStart = m * moduleW;
 
-    // LED Channel between modules (Seamless at edges: at x=0 and x=sectionWidth)
     const ledW = 12;
     if (m === 0 || m === 2 || m === 3) {
       if (type === 'emissive') {
         ctx.fillStyle = style.ledColor;
         ctx.fillRect(xStart, 0, ledW, height);
-        // Soft bloom
         const grad = ctx.createLinearGradient(xStart - 40, 0, xStart + 40, 0);
         grad.addColorStop(0, 'rgba(0,0,0,0)');
         grad.addColorStop(0.5, style.ledColor);
@@ -99,33 +211,27 @@ function drawSlatsAndStonePattern(
         ctx.fillStyle = grad;
         ctx.fillRect(xStart - 40, 0, 80, height);
       } else if (type === 'diffuse') {
-        // Gold metal trim housing
         ctx.fillStyle = style.accentColor;
         ctx.fillRect(xStart - 3, 0, ledW + 6, height);
-        ctx.fillStyle = '#ffffff'; // Led core strip
+        ctx.fillStyle = '#ffffff';
         ctx.fillRect(xStart, 0, ledW, height);
       } else if (type === 'bump') {
-        ctx.fillStyle = '#ffffff'; // High relief trim
+        ctx.fillStyle = '#ffffff';
         ctx.fillRect(xStart - 3, 0, ledW + 6, height);
       }
     }
 
     if (m === 0) {
-      // 3D Wavy Organic Stone Relief
       drawWavyStoneRelief(ctx, xStart + ledW, 0, moduleW - ledW, height, style, type);
     } else if (m === 1) {
-      // Acoustic Fluted Vertical Slats
       drawVerticalSlats(ctx, xStart, 0, moduleW, height, style, type);
     } else if (m === 2) {
-      // Diagonal Textured Slat
       drawDiagonalSlats(ctx, xStart, 0, moduleW, height, style, type);
     } else {
-      // Matte Dark Plaster / Micro-cement
       drawMattePlaster(ctx, xStart, 0, moduleW, height, style, type);
     }
   }
 
-  // Right edge gold border trim for seamless panel connection
   if (type === 'diffuse') {
     ctx.fillStyle = style.accentColor;
     ctx.fillRect(width - 6, 0, 6, height);
@@ -206,14 +312,10 @@ function drawVerticalSlats(
       ctx.fillStyle = '#101010';
       ctx.fillRect(sx + slatW - gap, y, gap, h);
     } else {
-      // Slat diffuse
       ctx.fillStyle = '#26262a';
       ctx.fillRect(sx, y, slatW - gap, h);
-      // Slat shadow gap
       ctx.fillStyle = '#0a0a0c';
       ctx.fillRect(sx + slatW - gap, y, gap, h);
-
-      // Gold highlight on right edge of slat
       ctx.fillStyle = style.accentColor;
       ctx.fillRect(sx + slatW - gap - 1, y, 1, h);
     }
@@ -255,7 +357,6 @@ function drawDiagonalSlats(
     }
     ctx.stroke();
 
-    // Accent line
     if (i % 4 === 0 && type === 'diffuse') {
       ctx.beginPath();
       ctx.moveTo(x - h + offset, y + h);
@@ -301,12 +402,10 @@ function drawGeometricDiagonalsPattern(
   type: string,
   sectionWidth: number
 ) {
-  // Similar logic for geometric style
   const gridW = sectionWidth / 6;
   for (let i = 0; i < 6; i++) {
     const x = i * gridW;
     drawDiagonalSlats(ctx, x, 0, gridW, height, style, type);
-    // Vertical LED trim every 2 grid units
     if (i % 2 === 0) {
       if (type === 'emissive') {
         ctx.fillStyle = style.ledColor;
@@ -329,70 +428,60 @@ function drawMarbleLogoPattern(
   type: string,
   sectionWidth: number
 ) {
-  // Center emblem panel with neon glowing strips (matching Image 1)
   const centerX = width / 2;
   const centerY = height / 2;
   const boxW = sectionWidth * 0.45;
   const boxH = height * 0.7;
 
-  // Background fluted slats
   drawVerticalSlats(ctx, 0, 0, width, height, style, type);
 
-  // Center raised acoustic mesh box
   if (type === 'emissive') {
-    // Green glowing neon bars
     ctx.fillStyle = style.accentColor;
     ctx.fillRect(centerX - boxW * 0.4, centerY - 40, boxW * 0.8, 25);
     ctx.fillRect(centerX - boxW * 0.4, centerY + 15, boxW * 0.8, 25);
   } else if (type === 'diffuse') {
-    // Raised textured box
     ctx.fillStyle = '#1c1c20';
     ctx.fillRect(centerX - boxW / 2, centerY - boxH / 2, boxW, boxH);
     ctx.strokeStyle = style.accentColor;
     ctx.lineWidth = 3;
     ctx.strokeRect(centerX - boxW / 2, centerY - boxH / 2, boxW, boxH);
 
-    // Glowing logo bars
     ctx.fillStyle = style.accentColor;
     ctx.fillRect(centerX - boxW * 0.4, centerY - 40, boxW * 0.8, 25);
     ctx.fillRect(centerX - boxW * 0.4, centerY + 15, boxW * 0.8, 25);
   }
 }
 
-/**
- * Renders an individual 4m x 2.5m print panel ready canvas for download or preview
- * complete with alignment arrows, overlap guides, and crop marks.
- */
-export function renderPrintPanelCanvas(
+function loadImageElement(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = (err) => reject(err);
+    img.src = url;
+  });
+}
+
+function drawPrintOverlays(
+  ctx: CanvasRenderingContext2D,
+  canvasWidth: number,
+  canvasHeight: number,
   panelNumber: number,
   totalPanels: number,
   panelWidthM: number,
   panelHeightM: number,
-  style: DecalStyle,
-  overlapMm: number = 20
-): HTMLCanvasElement {
-  const canvasWidth = 1600; // standard preview width
-  const canvasHeight = Math.round(canvasWidth * (panelHeightM / panelWidthM));
-  
-  const canvas = document.createElement('canvas');
-  canvas.width = canvasWidth;
-  canvas.height = canvasHeight;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
-
-  // Render texture canvas
-  const textureCanvas = generateProceduralDecalCanvas(style, 1024, Math.round(1024 * (panelHeightM / panelWidthM)), 'diffuse');
-  ctx.drawImage(textureCanvas, 0, 0, canvasWidth, canvasHeight);
-
-  // Overlay Crop Marks & Overlap Zones
-  const overlapPx = Math.round(canvasWidth * ((overlapMm / 1000) / panelWidthM));
+  overlapMm: number
+) {
+  const overlapPx = Math.max(6, Math.round(canvasWidth * ((overlapMm / 1000) / Math.max(0.1, panelWidthM))));
+  const fontSize = Math.max(12, Math.min(16, Math.round(canvasWidth * 0.015)));
 
   // Left Overlap Margin (if not first panel)
-  if (panelNumber > 1) {
+  if (panelNumber > 1 && overlapMm > 0) {
     ctx.fillStyle = 'rgba(255, 193, 7, 0.25)';
     ctx.fillRect(0, 0, overlapPx, canvasHeight);
-    
+
     ctx.strokeStyle = '#ffc107';
+    ctx.lineWidth = 2;
     ctx.setLineDash([8, 8]);
     ctx.beginPath();
     ctx.moveTo(overlapPx, 0);
@@ -401,16 +490,18 @@ export function renderPrintPanelCanvas(
     ctx.setLineDash([]);
 
     ctx.fillStyle = '#ffc107';
-    ctx.font = 'bold 16px sans-serif';
-    ctx.fillText(`GIÁP MÍ TRÁI +${overlapMm}mm`, 10, 30);
+    ctx.font = `bold ${fontSize}px sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.fillText(`MÍ TRÁI +${overlapMm}mm`, Math.min(overlapPx + 8, canvasWidth * 0.1), 30);
   }
 
   // Right Overlap Margin (if not last panel)
-  if (panelNumber < totalPanels) {
+  if (panelNumber < totalPanels && overlapMm > 0) {
     ctx.fillStyle = 'rgba(255, 193, 7, 0.25)';
     ctx.fillRect(canvasWidth - overlapPx, 0, overlapPx, canvasHeight);
 
     ctx.strokeStyle = '#ffc107';
+    ctx.lineWidth = 2;
     ctx.setLineDash([8, 8]);
     ctx.beginPath();
     ctx.moveTo(canvasWidth - overlapPx, 0);
@@ -419,15 +510,16 @@ export function renderPrintPanelCanvas(
     ctx.setLineDash([]);
 
     ctx.fillStyle = '#ffc107';
-    ctx.font = 'bold 16px sans-serif';
-    ctx.fillText(`GIÁP MÍ PHẢI +${overlapMm}mm`, canvasWidth - overlapPx - 180, 30);
+    ctx.font = `bold ${fontSize}px sans-serif`;
+    ctx.textAlign = 'right';
+    ctx.fillText(`MÍ PHẢI +${overlapMm}mm`, canvasWidth - overlapPx - 8, 30);
   }
 
-  // Panel Tag Info Box
-  const tagW = 420;
-  const tagH = 90;
+  // Responsive Panel Tag Info Box (never clips on narrow partial panels)
+  const tagW = Math.min(440, canvasWidth - 24);
+  const tagH = 88;
   const tagX = (canvasWidth - tagW) / 2;
-  const tagY = canvasHeight - tagH - 20;
+  const tagY = canvasHeight - tagH - 18;
 
   ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
   ctx.fillRect(tagX, tagY, tagW, tagH);
@@ -435,12 +527,85 @@ export function renderPrintPanelCanvas(
   ctx.lineWidth = 2;
   ctx.strokeRect(tagX, tagY, tagW, tagH);
 
+  ctx.textAlign = 'center';
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 22px sans-serif';
-  ctx.fillText(`TẤM PANEL SỐ ${panelNumber} / ${totalPanels}`, tagX + 20, tagY + 35);
-  ctx.font = '16px sans-serif';
+  ctx.font = `bold ${Math.min(20, Math.max(13, Math.round(tagW * 0.055)))}px sans-serif`;
+  ctx.fillText(`TẤM PANEL SỐ ${panelNumber} / ${totalPanels}`, canvasWidth / 2, tagY + 34);
+  ctx.font = `${Math.min(15, Math.max(11, Math.round(tagW * 0.04)))}px sans-serif`;
   ctx.fillStyle = '#e0e0e0';
-  ctx.fillText(`Kích thước: ${panelWidthM.toFixed(2)}m x ${panelHeightM.toFixed(2)}m (Decal 3D UV)`, tagX + 20, tagY + 65);
+  ctx.fillText(`Kích thước: ${panelWidthM.toFixed(2)}m × ${panelHeightM.toFixed(2)}m (Decal 3D UV)`, canvasWidth / 2, tagY + 64);
+  ctx.textAlign = 'left';
+}
 
+/**
+ * Renders an individual print panel canvas (supports baked style textures,
+ * Google Drive custom textures with full_wall/per_panel cropping, and procedural styles)
+ * with proportional partial-panel cropping and non-overlapping crop marks.
+ */
+export async function renderPrintPanelCanvasAsync(params: {
+  panelNumber: number;
+  totalPanels: number;
+  panelStartX: number;
+  panelWidthM: number;
+  standardPanelWidthM: number;
+  wallLengthM: number;
+  panelHeightM: number;
+  style: DecalStyle;
+  overlapMm?: number;
+  customTexture?: CustomWallTexture | null;
+}): Promise<HTMLCanvasElement> {
+  const {
+    panelNumber,
+    totalPanels,
+    panelStartX,
+    panelWidthM,
+    standardPanelWidthM,
+    wallLengthM,
+    panelHeightM,
+    style,
+    overlapMm = 20,
+    customTexture = null,
+  } = params;
+
+  const targetHeight = 1000;
+  const canvasWidth = Math.max(240, Math.round(targetHeight * (panelWidthM / Math.max(0.1, panelHeightM))));
+  const canvasHeight = targetHeight;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = canvasWidth;
+  canvas.height = canvasHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  const imageUrl = customTexture?.url || style.textureUrl;
+  let drewImage = false;
+
+  if (imageUrl) {
+    try {
+      const img = await loadImageElement(imageUrl);
+      if (customTexture && customTexture.mappingMode === 'full_wall') {
+        const sx = (panelStartX / Math.max(0.1, wallLengthM)) * img.naturalWidth;
+        const sw = (panelWidthM / Math.max(0.1, wallLengthM)) * img.naturalWidth;
+        ctx.drawImage(img, sx, 0, sw, img.naturalHeight, 0, 0, canvasWidth, canvasHeight);
+      } else {
+        // Per-module mapping: crop proportionally from left for partial trailing panels (never stretch!)
+        const cropRatio = Math.min(1, panelWidthM / Math.max(0.1, standardPanelWidthM));
+        const sw = img.naturalWidth * cropRatio;
+        ctx.drawImage(img, 0, 0, sw, img.naturalHeight, 0, 0, canvasWidth, canvasHeight);
+      }
+      drewImage = true;
+    } catch {
+      drewImage = false;
+    }
+  }
+
+  if (!drewImage) {
+    const fullModuleW = Math.round(targetHeight * (standardPanelWidthM / Math.max(0.1, panelHeightM)));
+    const fullModuleCanvas = generateProceduralDecalCanvas(style, fullModuleW, targetHeight, 'diffuse');
+    const cropW = Math.min(fullModuleW, Math.round(fullModuleW * (panelWidthM / Math.max(0.1, standardPanelWidthM))));
+    ctx.drawImage(fullModuleCanvas, 0, 0, cropW, targetHeight, 0, 0, canvasWidth, canvasHeight);
+  }
+
+  drawPrintOverlays(ctx, canvasWidth, canvasHeight, panelNumber, totalPanels, panelWidthM, panelHeightM, overlapMm);
   return canvas;
 }

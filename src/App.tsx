@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   CustomWallTexture,
@@ -9,6 +9,7 @@ import {
   WallDimensions,
 } from './types';
 import { PRESET_STYLES } from './data/presetStyles';
+import { calculateWallPanels } from './utils/textureGenerator';
 import { ThreeRoomMockup } from './components/ThreeRoomMockup';
 import { Panel2DBlueprint } from './components/Panel2DBlueprint';
 import { PrintFileExporter } from './components/PrintFileExporter';
@@ -31,30 +32,31 @@ import {
 } from 'lucide-react';
 
 export default function App() {
-  // Wall Dimensions State (Default: 20.6m x 2.5m, Room Width 10.0m)
+  // Wall Dimensions State (Default: DEKA 4-Bay Signature 16.8m × 2.5m, 4.2m module)
   const [wallDims, setWallDims] = useState<WallDimensions>({
-    length: 20.6,
+    length: 16.8,
     height: 2.5,
     roomWidth: 10.0,
-    panelWidth: 4.0,
-    overlapMargin: 20 // mm
+    panelWidth: 4.2,
+    overlapMargin: 20, // mm
   });
 
-  // Selected Style
+  // Selected Style (Default: DEKA UV V-Bevel Signature v3 Enhanced)
   const [selectedStyle, setSelectedStyle] = useState<DecalStyle>(PRESET_STYLES[0]);
 
   // Custom texture applied from Google Drive
   const [customTexture, setCustomTexture] = useState<CustomWallTexture | null>(null);
+  const customTextureUrlRef = useRef<string | null>(null);
 
   // Lighting Settings
   const [lighting, setLighting] = useState<LightingSettings>({
-    ambientIntensity: 0.8,
+    ambientIntensity: 0.9,
     ledEnabled: true,
     ledColor: '#ffb74d',
-    ledIntensity: 2.2,
+    ledIntensity: 2.0,
     spotlightColor: '#fff3e0',
     spotlightIntensity: 1.5,
-    floorReflection: true
+    floorReflection: true,
   });
 
   // Navigation & View state
@@ -82,7 +84,25 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Revoke previous object URL when replacing custom texture
+  // Clamp selectedPanelIndex whenever wallDims changes reduce panel count
+  useEffect(() => {
+    const count = calculateWallPanels(wallDims).length;
+    setSelectedPanelIndex((prev) => (prev !== null && prev >= count ? count - 1 : prev));
+  }, [wallDims]);
+
+  // Track and revoke blob object URL on unmount
+  useEffect(() => {
+    customTextureUrlRef.current = customTexture?.url ?? null;
+  }, [customTexture]);
+
+  useEffect(() => {
+    return () => {
+      if (customTextureUrlRef.current && customTextureUrlRef.current.startsWith('blob:')) {
+        URL.revokeObjectURL(customTextureUrlRef.current);
+      }
+    };
+  }, []);
+
   const handleApplyDriveTexture = (nextTexture: CustomWallTexture) => {
     if (customTexture?.url && customTexture.url.startsWith('blob:')) {
       URL.revokeObjectURL(customTexture.url);
@@ -96,6 +116,22 @@ export default function App() {
       URL.revokeObjectURL(customTexture.url);
     }
     setCustomTexture(null);
+  };
+
+  const handleSelectPresetStyle = (s: DecalStyle) => {
+    handleClearCustomTexture();
+    setSelectedStyle(s);
+    if (s.recommendedWallDims) {
+      setWallDims((prev) => ({ ...prev, ...s.recommendedWallDims }));
+    }
+    if (s.hasLedStrips) {
+      setLighting((prev) => ({
+        ...prev,
+        ledEnabled: true,
+        ledColor: s.ledColor,
+        ledIntensity: s.ledIntensity,
+      }));
+    }
   };
 
   const handleLoadDriveProject = (snapshot: StudioProjectSnapshot) => {
@@ -160,8 +196,9 @@ export default function App() {
           </div>
 
           {/* View Mode Navigation Tabs */}
-          <div className="flex flex-wrap items-center bg-neutral-950 p-1 rounded-xl border border-neutral-800 shadow-inner">
+          <nav aria-label="Chế độ xem" className="flex flex-wrap items-center bg-neutral-950 p-1 rounded-xl border border-neutral-800 shadow-inner">
             <button
+              type="button"
               onClick={() => setViewMode('3d_mockup')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                 viewMode === '3d_mockup'
@@ -173,6 +210,7 @@ export default function App() {
             </button>
 
             <button
+              type="button"
               onClick={() => setViewMode('2d_blueprint')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                 viewMode === '2d_blueprint'
@@ -184,6 +222,7 @@ export default function App() {
             </button>
 
             <button
+              type="button"
               onClick={() => setViewMode('print_panels')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                 viewMode === 'print_panels'
@@ -195,6 +234,7 @@ export default function App() {
             </button>
 
             <button
+              type="button"
               onClick={() => setViewMode('cost_estimate')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                 viewMode === 'cost_estimate'
@@ -206,6 +246,7 @@ export default function App() {
             </button>
 
             <button
+              type="button"
               onClick={() => setViewMode('google_drive')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                 viewMode === 'google_drive'
@@ -219,7 +260,7 @@ export default function App() {
                 <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
               )}
             </button>
-          </div>
+          </nav>
 
           {/* Right Action Buttons: Google Sign-In & AI Helper */}
           <div className="flex items-center gap-2.5">
@@ -253,6 +294,7 @@ export default function App() {
             )}
 
             <button
+              type="button"
               onClick={() => setIsAiModalOpen(true)}
               className="flex items-center gap-2 bg-gradient-to-r from-amber-500/20 to-amber-600/20 hover:from-amber-500/30 hover:to-amber-600/30 text-amber-300 border border-amber-500/40 px-3.5 py-2 rounded-xl text-xs font-bold shadow-md transition-all"
             >
@@ -268,7 +310,6 @@ export default function App() {
         {/* VIEW MODE 1: 3D Mockup Room View */}
         {viewMode === '3d_mockup' && (
           <div className="space-y-8">
-            {/* 3D WebGL Canvas */}
             <ThreeRoomMockup
               wallDims={wallDims}
               style={selectedStyle}
@@ -284,28 +325,14 @@ export default function App() {
               }
             />
 
-            {/* Quick Controls Grid Below 3D Canvas */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* Style Gallery Selector (2 cols) */}
               <div className="lg:col-span-2">
                 <StyleSelector
                   selectedStyle={selectedStyle}
-                  onSelectStyle={(s) => {
-                    handleClearCustomTexture();
-                    setSelectedStyle(s);
-                    if (s.hasLedStrips) {
-                      setLighting((prev) => ({
-                        ...prev,
-                        ledEnabled: true,
-                        ledColor: s.ledColor,
-                        ledIntensity: s.ledIntensity
-                      }));
-                    }
-                  }}
+                  onSelectStyle={handleSelectPresetStyle}
                 />
               </div>
 
-              {/* Lighting & Panel Dimension Controls (1 col) */}
               <div>
                 <LightingControls
                   lighting={lighting}
@@ -335,15 +362,14 @@ export default function App() {
           <PrintFileExporter
             wallDims={wallDims}
             style={selectedStyle}
+            customTexture={customTexture}
             isDriveConnected={!needsAuth}
             onRequireDriveAuth={() => setViewMode('google_drive')}
           />
         )}
 
         {/* VIEW MODE 4: Vietnamese Construction Cost Estimator */}
-        {viewMode === 'cost_estimate' && (
-          <CostEstimatorModal wallDims={wallDims} />
-        )}
+        {viewMode === 'cost_estimate' && <CostEstimatorModal wallDims={wallDims} />}
 
         {/* VIEW MODE 5: Google Drive Integration Workspace */}
         {viewMode === 'google_drive' && (
@@ -371,7 +397,7 @@ export default function App() {
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-amber-400" />
             <span>
-              Phân giải file in UV 3D • Khổ tiêu chuẩn {wallDims.panelWidth}m × {wallDims.height}m • Giáp mí đè {wallDims.overlapMargin}mm
+              Phân giải file in UV 3D 150 DPI • Khổ tiêu chuẩn {wallDims.panelWidth}m × {wallDims.height}m • Giáp mí đè {wallDims.overlapMargin}mm
             </span>
           </div>
           <div className="text-neutral-500">
@@ -389,9 +415,14 @@ export default function App() {
         onApplyAiStyle={(s) => {
           handleClearCustomTexture();
           setSelectedStyle(s);
+          setLighting((prev) => ({
+            ...prev,
+            ledEnabled: s.hasLedStrips,
+            ledColor: s.ledColor,
+            ledIntensity: s.ledIntensity,
+          }));
         }}
       />
     </div>
   );
 }
-

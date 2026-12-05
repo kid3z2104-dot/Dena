@@ -1,8 +1,8 @@
 export interface WallDimensions {
-  length: number; // in meters (default 20.6)
+  length: number; // in meters (default 16.8 for 4-bay DEKA or 20.6)
   height: number; // in meters (default 2.5)
   roomWidth: number; // in meters (default 10.0)
-  panelWidth: number; // in meters (default 4.0)
+  panelWidth: number; // in meters (default 4.2 or 4.0)
   overlapMargin: number; // in mm (default 20)
 }
 
@@ -10,8 +10,10 @@ export interface PanelInfo {
   id: number;
   name: string;
   startX: number; // meters from left
+  endX: number; // meters from left
   width: number; // meters
   height: number; // meters
+  area: number; // m^2
   isPartial: boolean;
   overlapLeftMm: number;
   overlapRightMm: number;
@@ -33,7 +35,9 @@ export interface DecalStyle {
   slatWidthCm: number;
   slatGapCm: number;
   textureBumpScale: number;
-  patternType: 'slats_and_stone' | 'wavy_relief' | 'geometric_diagonals' | 'marble_panel' | 'abstract';
+  patternType: 'deka_vbevel_v3' | 'slats_and_stone' | 'wavy_relief' | 'geometric_diagonals' | 'marble_panel' | 'abstract';
+  textureUrl?: string;
+  recommendedWallDims?: Partial<WallDimensions>;
   referenceImageIndex?: number;
 }
 
@@ -78,4 +82,3 @@ export interface StudioProjectSnapshot {
 
 export type ViewMode = '3d_mockup' | '2d_blueprint' | 'print_panels' | 'cost_estimate' | 'google_drive';
 export type CameraPreset = 'overview' | 'walkthrough' | 'close_panel' | 'top_down';
-

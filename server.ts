@@ -6,58 +6,88 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
+function buildFallbackSuggestion(wallDims: {
+  length?: number;
+  height?: number;
+  panelWidth?: number;
+  overlapMargin?: number;
+} | undefined, currentStyle?: string) {
+  const length = Number(wallDims?.length) > 0 ? Number(wallDims?.length) : 16.8;
+  const height = Number(wallDims?.height) > 0 ? Number(wallDims?.height) : 2.5;
+  const panelWidth = Number(wallDims?.panelWidth) > 0 ? Number(wallDims?.panelWidth) : 4.2;
+  const overlapMargin = Number(wallDims?.overlapMargin) >= 0 ? Number(wallDims?.overlapMargin) : 20;
+
+  const lengthMm = Math.round(length * 1000);
+  const panelMm = Math.round(panelWidth * 1000);
+  const fullCount = Math.floor(lengthMm / panelMm);
+  const remMm = lengthMm - fullCount * panelMm;
+  const hasPartial = remMm > 50;
+  const panelSummary = hasPartial
+    ? `${fullCount} tấm ${panelWidth}m × ${height}m + 1 tấm ${(remMm / 1000).toFixed(2)}m × ${height}m`
+    : `${fullCount} tấm chuẩn ${panelWidth}m × ${height}m liền mạch`;
+
+  return `GỢI Ý PHỐI CẢNH 3D DECAL VÀ TÍNH TOÁN VẬT TƯ:
+- Mảng tường dài: ${length}m | Cao: ${height}m | Diện tích: ${(length * height).toFixed(2)}m²
+- Quy cách chia tấm: ${panelSummary}
+
+ĐỀ XUẤT THIẾT KẾ:
+1. Mẫu phong cách: ${currentStyle || 'DEKA V-Bevel Signature — Đá Travertine Origami & Lam Óc Chó'}
+2. Chất liệu: Decal UV PVC phủ màng mờ chống chói 3D dập nổi vân đá Travertine & lam gỗ tự nhiên.
+3. Đèn LED: Khe LED giấu cạnh 12V 2700K Warm White kết hợp nẹp đồng Champagne Brushed 3mm.
+4. Mép dán: Chồng mí ${overlapMargin}mm xả lưỡi trích đảm bảo khớp nối không lộ khe.`;
+}
+
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   app.use(express.json());
 
   // API Endpoint: AI Decal Texture Prompt Assistant
   app.post('/api/ai-decal-prompt', async (req, res) => {
+    const { prompt, wallDims, currentStyle } = req.body || {};
     try {
-      const { prompt, wallDims, currentStyle } = req.body;
       const apiKey = process.env.GEMINI_API_KEY;
 
       if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
         return res.json({
-          result: `GỢI Ý PHỐI CẢNH 3D DECAL VÀ TÍNH TOÁN VẬT TƯ:
-- Mảng tường dài: ${wallDims?.length || 20.6}m | Cao: ${wallDims?.height || 2.5}m | Diện tích: ${((wallDims?.length || 20.6) * (wallDims?.height || 2.5)).toFixed(2)}m²
-- Số lượng tấm in 4m x 2.5m: ${Math.ceil((wallDims?.length || 20.6) / 4.0)} tấm ghép liền mạch.
-
-ĐỀ XUẤT THIẾT KẾ:
-1. Mẫu phong cách: ${currentStyle || 'Đá Đen Vân 3D & Nẹp Inox Vàng Gold'}
-2. Chất liệu: Decal UV PVC phủ màng chống chói 3D dập nổi vân đá tự nhiên.
-3. Đèn LED: Thanh nhôm nẹp chìm âm khe giữa các khớp nối 4m, nhiệt độ màu 2700K Warm White.
-4. Mép dán: Chồng mí 20mm xả lưỡi trích không lộ khe.`
+          result: buildFallbackSuggestion(wallDims, currentStyle),
         });
       }
+
+      const length = Number(wallDims?.length) > 0 ? Number(wallDims?.length) : 16.8;
+      const height = Number(wallDims?.height) > 0 ? Number(wallDims?.height) : 2.5;
+      const panelWidth = Number(wallDims?.panelWidth) > 0 ? Number(wallDims?.panelWidth) : 4.2;
+      const overlapMargin = Number(wallDims?.overlapMargin) >= 0 ? Number(wallDims?.overlapMargin) : 20;
 
       const ai = new GoogleGenAI({
         apiKey,
         httpOptions: {
           headers: {
             'User-Agent': 'aistudio-build',
-          }
-        }
+          },
+        },
       });
       const response = await ai.models.generateContent({
-        model: 'gemini-3.6-flash',
-        contents: `Bạn là chuyên gia thiết kế nội thất & in ấn decal 3D khổ lớn. Hãy tư vấn cho mảng tường ${wallDims?.length || 20.6}m x ${wallDims?.height || 2.5}m dán tấm decal 4m x 2.5m. Yêu cầu của người dùng: "${prompt}". Phong cách hiện tại: "${currentStyle}". Trả lời ngắn gọn, súc tích bằng tiếng Việt bao gồm:
+        model: 'gemini-2.5-flash',
+        contents: `Bạn là chuyên gia thiết kế nội thất & in ấn decal 3D khổ lớn. Hãy tư vấn cho mảng tường ${length}m x ${height}m dán tấm decal khổ ${panelWidth}m x ${height}m. Yêu cầu của người dùng: "${String(prompt || '').slice(0, 1000)}". Phong cách hiện tại: "${String(currentStyle || '')}". Trả lời ngắn gọn, súc tích bằng tiếng Việt bao gồm:
 1. Đánh giá bối cảnh & màu sắc phối hợp.
-2. Quy cách in ấn Decal UV & kỹ thuật dán chồng mí 20mm.
-3. Giải pháp đèn LED thanh nhôm nẹp trang trí.`
+2. Quy cách in ấn Decal UV & kỹ thuật dán chồng mí ${overlapMargin}mm.
+3. Giải pháp đèn LED thanh nhôm nẹp trang trí.`,
       });
 
-      res.json({ result: response.text });
-    } catch (err: any) {
+      res.json({ result: response.text || buildFallbackSuggestion(wallDims, currentStyle) });
+    } catch (err) {
       console.error('Error generating AI prompt:', err);
       res.json({
-        result: `GỢI Ý PHỐI CẢNH DECAL 3D KHỔ LỚN (20.6m x 2.5m):
-- Tấm in: 5 tấm 4m x 2.5m + 1 tấm 0.6m x 2.5m
-- Mép chồng mí: 20mm (dán xả trích)
-- Đèn hắt: LED thanh nhôm 12V 2700K Nẹp Vàng Gold`
+        result: buildFallbackSuggestion(wallDims, currentStyle),
       });
     }
+  });
+
+  // Unknown API routes return JSON 404 instead of SPA HTML
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found' });
   });
 
   // Vite middleware for dev / static for prod
@@ -88,7 +118,7 @@ async function startServer() {
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
-    app.get('*', (req, res) => {
+    app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

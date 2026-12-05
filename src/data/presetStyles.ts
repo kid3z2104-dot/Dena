@@ -2,6 +2,31 @@ import { DecalStyle } from '../types';
 
 export const PRESET_STYLES: DecalStyle[] = [
   {
+    id: 'deka_vbevel_signature_v3',
+    name: 'DEKA UV V-Bevel Signature (v3 Enhanced)',
+    nameVi: 'DEKA V-Bevel Signature — Đá Travertine Origami & Lam Óc Chó',
+    description: 'Bản nâng cấp v3 chuẩn 4 Bay (4.2m × 2.5m): đá Roman Travertine cắt vát V-Bevel nổi 3D, khe LED 2700K giấu cạnh, nẹp đồng Champagne và lam gỗ óc chó khói 28mm liền mạch.',
+    category: 'stone_gold',
+    primaryColor: '#241710',
+    secondaryColor: '#6f5b49',
+    accentColor: '#d9b06c',
+    metalColor: '#c9a66b',
+    hasLedStrips: true,
+    ledColor: '#ffb74d',
+    ledIntensity: 2.0,
+    slatWidthCm: 2.8,
+    slatGapCm: 0.74,
+    textureBumpScale: 1.6,
+    patternType: 'deka_vbevel_v3',
+    textureUrl: '/textures/deka_vbevel_v3_module_a.jpg',
+    recommendedWallDims: {
+      length: 16.8,
+      height: 2.5,
+      panelWidth: 4.2,
+      overlapMargin: 20,
+    },
+  },
+  {
     id: 'luxury_black_gold',
     name: 'Luxury Black Stone & Gold LED Slats',
     nameVi: 'Đá Đen Vân 3D & Nẹp Kim Loại Vàng Gold LED',
@@ -9,10 +34,10 @@ export const PRESET_STYLES: DecalStyle[] = [
     category: 'stone_gold',
     primaryColor: '#1a1a1c',
     secondaryColor: '#2b2b2e',
-    accentColor: '#d4af37', // Gold
+    accentColor: '#d4af37',
     metalColor: '#e5c158',
     hasLedStrips: true,
-    ledColor: '#ffb74d', // Warm amber LED
+    ledColor: '#ffb74d',
     ledIntensity: 2.2,
     slatWidthCm: 8,
     slatGapCm: 2,
@@ -31,7 +56,7 @@ export const PRESET_STYLES: DecalStyle[] = [
     accentColor: '#c59b27',
     metalColor: '#d1a836',
     hasLedStrips: true,
-    ledColor: '#ffe0b2', // Soft warm white LED
+    ledColor: '#ffe0b2',
     ledIntensity: 2.5,
     slatWidthCm: 12,
     slatGapCm: 3,
@@ -47,10 +72,10 @@ export const PRESET_STYLES: DecalStyle[] = [
     category: 'dark_marble_logo',
     primaryColor: '#17171a',
     secondaryColor: '#232328',
-    accentColor: '#20e070', // Neon Green
+    accentColor: '#20e070',
     metalColor: '#3a3a42',
     hasLedStrips: true,
-    ledColor: '#20e070', // Green neon accent
+    ledColor: '#20e070',
     ledIntensity: 3.0,
     slatWidthCm: 6,
     slatGapCm: 1.5,
@@ -62,7 +87,7 @@ export const PRESET_STYLES: DecalStyle[] = [
     id: 'fluted_wave_wood',
     name: 'Wavy Relief Stone & Fluted Acoustic Slat',
     nameVi: 'Lam Sóng Âm & Mảng Khối Đá Sóng Biển 3D',
-    description: 'Sự hòa quyện giữa họa tiết dập nổi vân đá 3D tự nhiên và hệ lam sóng đứng tiêu âm hiện đại cho mảng tường dài 20.6m.',
+    description: 'Sự hòa quyện giữa họa tiết dập nổi vân đá 3D tự nhiên và hệ lam sóng đứng tiêu âm hiện đại cho mảng tường khổ lớn.',
     category: 'fluted_wave',
     primaryColor: '#1c1d21',
     secondaryColor: '#34363d',

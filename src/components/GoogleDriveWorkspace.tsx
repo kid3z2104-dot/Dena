@@ -89,10 +89,16 @@ export const GoogleDriveWorkspace: React.FC<Props> = ({
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [busyFileId, setBusyFileId] = useState<string | null>(null);
 
-  // Project save input
-  const [projectName, setProjectName] = useState(
-    `Decal3D_${wallDims.length}x${wallDims.height}m_${selectedStyle.id}`
-  );
+  // Project save input (auto-updates with wallDims/style until user customizes it)
+  const defaultProjectName = `Decal3D_${wallDims.length}x${wallDims.height}m_${selectedStyle.id}`;
+  const [projectName, setProjectName] = useState(defaultProjectName);
+  const [isProjectNameDirty, setIsProjectNameDirty] = useState(false);
+
+  useEffect(() => {
+    if (!isProjectNameDirty) {
+      setProjectName(defaultProjectName);
+    }
+  }, [defaultProjectName, isProjectNameDirty]);
 
   // Rename state
   const [renamingFile, setRenamingFile] = useState<DriveFileItem | null>(null);
@@ -469,7 +475,10 @@ export const GoogleDriveWorkspace: React.FC<Props> = ({
           <input
             type="text"
             value={projectName}
-            onChange={(e) => setProjectName(e.target.value)}
+            onChange={(e) => {
+              setIsProjectNameDirty(true);
+              setProjectName(e.target.value);
+            }}
             placeholder="Nhập tên dự án..."
             className="bg-neutral-950 border border-neutral-700 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-neutral-100 outline-none w-56 font-mono"
           />
